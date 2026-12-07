@@ -1,0 +1,23 @@
+# ---- CHMS Apache hardening (XAMPP) ----
+Options -Indexes
+
+# Never serve these file types directly
+<FilesMatch "\.(sql|log|sh|bat|ps1|conf|ini|env|md|bak|gz|enc|sha256)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "DENY"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "same-origin"
+    Header unset X-Powered-By
+</IfModule>
+
+# Uncomment after enabling HTTPS in XAMPP (see README) to force encryption in transit
+#<IfModule mod_rewrite.c>
+#    RewriteEngine On
+#    RewriteCond %{HTTPS} off
+#    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+#</IfModule>
+
+ErrorDocument 403 "Forbidden"

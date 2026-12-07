@@ -1,0 +1,8 @@
+config/local.php
+config/local.php.tmp
+logs/*.log
+uploads/*
+!uploads/.htaccess
+backups/*
+!backups/.htaccess
+config/install-id
