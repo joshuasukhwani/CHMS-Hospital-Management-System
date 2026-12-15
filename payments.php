@@ -100,9 +100,18 @@ $method = in_array(get('method'), METHODS, true) ? get('method') : '';
 $params = [$from, $to];
 $where = 'DATE(p.paid_at) BETWEEN ? AND ?';
 if ($method !== '') { $where .= ' AND p.payment_method = ?'; $params[] = $method; }
+[$orderBy, $sortControl] = list_sort([
+    'date' => ['Date', 'p.paid_at', 'date'],
+    'receipt' => ['Receipt ID', 'p.payment_id', 'number'],
+    'bill' => ['Bill ID', 'p.bill_id', 'number'],
+    'patient' => ['Patient', 'b.patient_name', 'text'],
+    'amount' => ['Amount', 'p.amount', 'number'],
+    'method' => ['Method', 'CAST(p.payment_method AS CHAR)', 'text'],
+    'cashier' => ['Cashier', 'u.username', 'text'],
+], 'p.payment_id');
 $sql = "SELECT p.payment_id, p.paid_at, p.bill_id, b.patient_name, p.payment_method, p.reference_no, u.username, p.amount
         FROM payments p JOIN v_bill_summary b ON b.bill_id = p.bill_id LEFT JOIN users u ON u.user_id = p.received_by
-        WHERE $where ORDER BY p.paid_at DESC";
+        WHERE $where ORDER BY $orderBy";
 
 if (get('export') === 'csv') {
     audit_log('EXPORT', 'payments', null, "Exported payments $from to $to");
@@ -119,6 +128,7 @@ render_header('Payments', '', ['sub' => 'Payments received from ' . fmt_date($fr
   <div class="filters">
     <label>From<input type="date" name="from" value="<?= e($from) ?>"></label><label>To<input type="date" name="to" value="<?= e($to) ?>"></label>
     <label>Method<select name="method"><?= enum_options(METHODS, $method, 'All methods') ?></select></label>
+    <?= $sortControl ?>
     <button class="btn" type="submit">Apply</button>
   </div>
 </form>

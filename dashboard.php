@@ -1,7 +1,7 @@
 <?php
 /**
  * Role home screens, laid out as the day's work sheet (approved Front Desk design, M3 round 2):
- *   front desk / nurse / doctor - Waiting now (queue tickets in check-in order) and Upcoming (time rail) with the next
+ *   front desk / doctor - Waiting now (queue tickets in check-in order) and Upcoming (time rail) with the next
  *                                 permitted step; doctors see only their own patients
  *   pharmacist                  - prescriptions to dispense with a stock check; medicines to reorder
  *   cashier                     - visits ready to bill and open balances; today's collections
@@ -9,23 +9,23 @@
  * Status buttons post to appointments.php (change_appointment_status), so every rule is enforced on the server.
  */
 require __DIR__ . '/includes/bootstrap.php';
-$user = require_login();
-if (can('portal.self')) {
-    redirect('portal.php');
-}
-require_perm('dashboard.view');
-
+require __DIR__ . '/includes/overview.php';
+$watch = get('watch') === '1';
+$user = require_login(false, $watch);
+if (can('portal.self')) redirect('portal.php');
 $today = date('Y-m-d');
 $date = valid_ymd(get('date')) ? get('date') : $today;
 $isToday = $date === $today;
 $doc = $user['doctor_id'] ? (int) $user['doctor_id'] : null;
-$mode = match (true) {
-    can('consultations.manage') && $doc !== null => 'doctor',
-    can('appointments.manage') => can('consultations.vitals') ? 'nurse' : 'desk',
-    can('prescriptions.dispense') => 'pharmacy',
-    can('payments.record') => 'cashier',
-    can('reports.view') => 'manager',
-    default => 'admin',
+[$mode, $title] = match ($user['role_name']) {
+    'Doctor' => ['doctor', 'Doctor dashboard'],
+    'Nurse' => ['nurse', 'Nurse station'],
+    'Receptionist' => ['desk', 'Front desk'],
+    'Clinic Manager' => ['manager', 'Clinic overview'],
+    'Pharmacist' => ['pharmacy', 'Pharmacy dashboard'],
+    'Cashier' => ['cashier', 'Cashier dashboard'],
+    'System Administrator' => ['admin', 'Administration'],
+    default => ['limited', 'My dashboard'],
 };
 $first = explode(' ', $user['full_name'])[0];
 $hour = (int) date('H');
@@ -89,10 +89,74 @@ function week_strip(?int $doc, string $today): void
 </section>
 <?php }
 
-render_header($mode === 'admin' ? 'Administration' : 'Home', 'dashboard.php', ['head' => false]);
+$available = match ($mode) {
+    'doctor' => $doc && can('appointments.view'),
+    'desk', 'manager' => can('appointments.view'),
+    'nurse' => can('consultations.view'),
+    'pharmacy' => can('prescriptions.view') && can('medicines.view'),
+    'cashier' => can('billing.view'),
+    'admin' => true,
+    default => false,
+};
+if ($watch && (!$available || $mode !== 'nurse')) {
+    http_response_code(204);
+    exit;
+}
+if (!$watch) render_header($title, 'dashboard.php', ['head' => false]);
+if (!$available) {
+    page_head($title, ['sub' => $mode === 'doctor' && !$doc
+        ? 'Ask an administrator to link your account to your doctor record to see your patient queue.'
+        : 'Use the menu to open your available tools. Contact the administrator if you need additional access.']);
+    if ($mode === 'manager' && can('reports.view')) clinic_overview();
+    render_footer();
+    exit;
+}
 
-// ======================================================================== queue: front desk, nurse, doctor, manager
-if (in_array($mode, ['desk', 'nurse', 'doctor', 'manager'], true)):
+if ($mode === 'nurse'):
+    $queue = rows("SELECT v.*, a.updated_at FROM v_appointment_details v
+        JOIN appointments a ON a.appointment_id = v.appointment_id
+        WHERE v.appointment_date = ? AND v.status = 'Checked-In'
+        ORDER BY a.updated_at, v.appointment_id", [$today]);
+    $waiting = $started = [];
+    foreach ($queue as $a) {
+        if ($a['consultation_id']) $started[] = $a;
+        else $waiting[] = $a;
+    }
+    if (!$watch) hero('Nurse station', e($greet) . ' Patients appear here after front desk check-in.');
+    ?>
+<div id="nurseQueue" data-account="<?= (int) uid() ?>">
+  <div class="role-stats">
+    <a href="#intake">Awaiting intake<strong><?= count($waiting) ?></strong></a>
+    <a href="#started">Visit started<strong><?= count($started) ?></strong></a>
+    <?php if (can('lab.view')): ?><a href="<?= e(url('lab_requests.php?status=open')) ?>">Open lab requests<strong><?= (int) val("SELECT COUNT(*) FROM lab_requests WHERE status IN ('Requested','In Progress')") ?></strong></a><?php endif; ?>
+  </div>
+  <p class="small muted"><span id="queueTime">Updated <?= date('g:i:s A') ?> · Refreshes every 15 seconds</span> · <a href="<?= e(url('dashboard.php')) ?>">Refresh now</a></p>
+  <?php foreach ([['intake', 'Awaiting intake', $waiting, 'No patients waiting for intake.'], ['started', 'Visit started', $started, 'Visits appear here once vitals or consultation notes are saved.']] as [$anchor, $label, $items, $empty]): ?>
+  <section class="fd-waiting" id="<?= $anchor ?>">
+    <h2><?= $label ?> <span class="fd-count"><?= count($items) ?></span></h2>
+    <?php if (!$items): ?><p class="fd-empty"><?= $empty ?></p><?php endif; ?>
+    <ol class="fd-tickets">
+      <?php foreach ($items as $i => $a): $next = next_visit_action($a, $user); ?>
+      <li class="fd-ticket" data-visit="<?= (int) $a['appointment_id'] ?>">
+        <p class="fd-qno"><?= $i + 1 ?></p>
+        <div class="fd-who">
+          <p class="fd-meta"><?= e($a['patient_code']) ?></p>
+          <?= $patientLink($a) ?>
+          <p class="fd-meta"><span><?= e($a['doctor_name']) ?></span><span><?= e($a['reason']) ?></span></p>
+          <p class="fd-meta">Checked in <?= date('g:i A', strtotime($a['updated_at'])) ?> · <?= e($dur($mins($a['updated_at']))) ?> ago</p>
+        </div>
+        <?php if ($next): ?><div class="fd-do"><a class="btn<?= $next[2] ? ' btn-primary' : '' ?>" href="<?= e(url($next[1])) ?>"><?= e($next[0]) ?></a></div><?php endif; ?>
+      </li>
+      <?php endforeach; ?>
+    </ol>
+  </section>
+  <?php endforeach; ?>
+</div>
+<?php
+    if ($watch) exit;
+endif;
+
+if (in_array($mode, ['desk', 'doctor', 'manager'], true)):
     $docF = $mode === 'doctor' ? $doc : (int_param('doctor_id') ?: null);
     $p = [$date];
     $sql = 'SELECT v.*, a.updated_at FROM v_appointment_details v JOIN appointments a ON a.appointment_id = v.appointment_id WHERE v.appointment_date = ?';
@@ -110,19 +174,31 @@ if (in_array($mode, ['desk', 'nurse', 'doctor', 'manager'], true)):
                       FROM v_doctors d JOIN doctor_schedules s ON s.doctor_id = d.doctor_id AND s.day_of_week = ?
                       WHERE d.employee_status = 'Active'" . ($mode === 'doctor' ? ' AND d.doctor_id = ' . (int) $doc : '') . ' ORDER BY s.start_time, d.doctor_name',
                      [$date, (int) date('N', strtotime($date))]);
-    $who = ['desk' => 'Front desk', 'nurse' => 'Nurse station', 'doctor' => 'Your clinic', 'manager' => 'The clinic'][$mode];
+    $who = ['desk' => 'Front desk', 'doctor' => 'Your clinic', 'manager' => 'The clinic'][$mode];
     $summary = e($greet) . ' ' . e($who) . ($isToday ? ' today' : ' on this day') . ': <strong>' . e($plural(count($waiting), 'patient waiting', 'patients waiting')) . '</strong>, '
         . e($plural(count($upcoming), 'still to arrive', 'still to arrive')) . ', ' . e($plural($seen, 'seen', 'seen')) . '.';
     $actions = (can('patients.create') ? '<a class="btn btn-lg" href="' . e(url('patients.php?action=new')) . '">' . icon('plus') . 'Register patient</a>' : '')
         . ($manage ? '<a class="btn btn-lg btn-primary" href="' . e(url('appointments.php?new=1')) . '">' . icon('calendar') . 'Book appointment</a>' : '')
-        . ($mode === 'manager' ? '<a class="btn btn-lg btn-primary" href="' . e(url('reports.php')) . '">' . icon('chart') . 'Open reports</a>' : '');
-    hero($dayHeading, $summary, $actions);
+        . ($mode === 'manager' && can('reports.view') ? '<a class="btn btn-lg btn-primary" href="' . e(url('reports.php')) . '">' . icon('chart') . 'Open reports</a>' : '');
+    if ($mode === 'desk' && $manage && $isToday) $summary = e($greet) . ' Check in arriving patients to send them to the nurse station.';
+    if ($mode === 'doctor' && $isToday) $summary = e($greet) . ' Your checked-in patients are listed in order of arrival.';
+    hero(e($title) . ' · ' . $dayHeading, $summary, $actions);
+    if ($mode === 'desk' || $mode === 'doctor'): ?>
+    <div class="role-stats staff-totals">
+        <a href="#fdWaitSec"><?= $mode === 'doctor' ? 'My waiting patients' : 'Checked in' ?><strong><?= count($waiting) ?></strong></a>
+        <a href="#fdNextSec"><?= $mode === 'doctor' ? 'My upcoming visits' : 'To check in' ?><strong><?= count($upcoming) ?></strong></a>
+        <div>Visits completed<strong><?= $seen ?></strong></div>
+    </div>
+    <?php endif;
+    if ($mode === 'manager' && can('reports.view')) {
+        clinic_overview();
+    }
     jump_bar([['fdWaitSec', $isToday ? 'Waiting now' : 'Checked in', count($waiting)], ['fdNextSec', 'Upcoming', count($upcoming)], ['fdDocsSec', $mode === 'doctor' ? 'Hours' : 'Doctors', null]]);
     ?>
 <details class="filter-panel fd-filters" data-open-wide>
   <summary><span>Filters</span><span class="filter-now"><?= e($isToday ? 'Today' : fmt_date($date, 'M j')) ?>, <?= e($docF ? (array_column($doctorsAll, 'doctor_name', 'doctor_id')[$docF] ?? 'one clinician') : 'all clinicians') ?></span></summary>
   <form method="get" class="fd-filter-form" aria-label="Queue filters">
-    <label>Day<input type="date" name="date" value="<?= e($date) ?>"></label>
+    <label>Date<input type="date" name="date" value="<?= e($date) ?>"></label>
     <?php if ($mode !== 'doctor'): ?><label>Clinician<select name="doctor_id"><?= options($doctorsAll, 'doctor_id', 'doctor_name', $docF, 'All clinicians') ?></select></label><?php endif; ?>
     <button class="btn" type="submit">Show queue</button>
     <?php if (!$isToday || ($docF && $mode !== 'doctor')): ?><a class="btn btn-ghost" href="<?= e(url('dashboard.php')) ?>">Back to today</a><?php endif; ?>
@@ -231,7 +307,7 @@ if (in_array($mode, ['desk', 'nurse', 'doctor', 'manager'], true)):
     <?php endif; ?>
   </aside>
 </div>
-<?php week_strip($mode === 'doctor' ? $doc : null, $today);
+<?php if ($mode !== 'manager') { week_strip($mode === 'doctor' ? $doc : null, $today); }
 endif;
 
 // ======================================================================== pharmacy
@@ -245,7 +321,7 @@ if ($mode === 'pharmacy'):
     $low = rows('SELECT * FROM v_low_stock_medicines ORDER BY stock_qty / GREATEST(reorder_level, 1), generic_name');
     $exp = expiring_medicines();
     $short = count(array_filter($rx, fn($r) => $r['short']));
-    hero($dayHeading, e($greet) . ' Pharmacy: <strong>' . e($plural(count($rx), 'prescription to dispense', 'prescriptions to dispense')) . '</strong>'
+    hero(e($title) . ' · ' . $dayHeading, e($greet) . ' Pharmacy: <strong>' . e($plural(count($rx), 'prescription to dispense', 'prescriptions to dispense')) . '</strong>'
         . ($short ? ', ' . e($plural($short, 'short of stock', 'short of stock')) : '') . ', ' . e($plural(count($low), 'medicine', 'medicines')) . ' at or below reorder level.',
         '<a class="btn btn-lg" href="' . e(url('medicines.php')) . '">' . icon('box') . 'Medicine inventory</a>');
     jump_bar([['phRxSec', 'To dispense', count($rx)], ['phLowSec', 'Reorder', count($low)], ['phExpSec', 'Expiring', count($exp)]]); ?>
@@ -262,7 +338,7 @@ if ($mode === 'pharmacy'):
           <p class="fd-meta"><span><?= e($r['patient_code']) ?></span><span>Prescribed by <?= e($r['doctor_name']) ?></span><span><?= $plural((int) $r['items'], 'item', 'items') ?></span></p>
           <p class="fd-meta"><?= $r['short'] ? badge('Short') . '<span class="text-danger">' . e($r['short_names']) . '</span>' : badge('In stock') . '<span>All items available</span>' ?></p>
         </div>
-        <div class="fd-do"><a class="btn btn-primary" href="<?= e(url('prescriptions.php?action=view&id=' . $r['prescription_id'])) ?>">Review &amp; dispense</a></div>
+        <div class="fd-do"><a class="btn btn-primary" href="<?= e(url('prescriptions.php?action=view&id=' . $r['prescription_id'])) ?>"><?= can('prescriptions.dispense') ? 'Review &amp; dispense' : 'Review prescription' ?></a></div>
       </li>
       <?php endforeach; ?>
     </ol><?php endif; ?>
@@ -278,7 +354,7 @@ if ($mode === 'pharmacy'):
         <span class="meter" aria-hidden="true"><span class="meter-bar danger" data-width="<?= round(min(100, $m['stock_qty'] / max(1, $m['reorder_level']) * 100)) ?>"></span></span></li>
       <?php endforeach; ?>
     </ul>
-    <p><a class="btn btn-sm" href="<?= e(url('medicines.php?low=1')) ?>">Receive stock</a></p>
+    <p><a class="btn btn-sm" href="<?= e(url('medicines.php?low=1')) ?>"><?= can('medicines.manage') ? 'Receive stock' : 'Review stock' ?></a></p>
   </aside>
 </div>
 <section class="fd-week" aria-labelledby="phExp" id="phExpSec" tabindex="-1">
@@ -300,7 +376,7 @@ if ($mode === 'cashier'):
                  WHERE b.bill_id IS NULL AND a.status = 'Completed' ORDER BY c.consultation_date") : [];
     $byMethod = rows('SELECT payment_method, COUNT(*) n, SUM(amount) total FROM payments WHERE DATE(paid_at) = CURDATE() GROUP BY payment_method ORDER BY total DESC');
     $collected = array_sum(array_column($byMethod, 'total'));
-    hero($dayHeading, e($greet) . ' Cashier: <strong>' . e(money($openTotal)) . ' open</strong> on ' . e($plural(count($open), 'bill', 'bills')) . ', '
+    hero(e($title) . ' · ' . $dayHeading, e($greet) . ' Cashier: <strong>' . e(money($openTotal)) . ' open</strong> on ' . e($plural(count($open), 'bill', 'bills')) . ', '
         . e($plural(count($ready), 'visit', 'visits')) . ' ready to bill, ' . e(money($collected)) . ' collected today.',
         can('billing.manage') ? '<a class="btn btn-lg" href="' . e(url('billing.php?action=generate')) . '">' . icon('receipt') . 'Generate a bill</a>' : '');
     jump_bar([['caReadySec', 'Ready to bill', count($ready)], ['caOpenSec', 'Open balances', count($open)], ['caPaidSec', 'Collected', null]]); ?>
@@ -354,21 +430,28 @@ if ($mode === 'cashier'):
 if ($mode === 'admin'):
     $manageAccounts = can('users.manage');
     $viewAudit = can('audit.view');
-    page_head('Administration', ['actions' =>
+    page_head('Administration dashboard', ['sub' => 'Accounts, access and security for ' . config('app_name') . '.', 'actions' =>
         ($manageAccounts ? '<a class="btn btn-primary" href="' . e(url('users.php?action=new')) . '">' . icon('plus') . 'Create account</a>' : '')
-        . (can('system.health') ? '<a class="btn" href="' . e(url('system_health.php')) . '">' . icon('pulse') . 'System health</a>' : '')
     ]);
+    $ago = function (string $ts): string {
+        $s = max(0, time() - strtotime($ts));
+        if ($s < 60) { return 'just now'; }
+        if ($s < 3600) { return intdiv($s, 60) . ' min ago'; }
+        if ($s < 86400) { return intdiv($s, 3600) . ' h ago'; }
+        $d = intdiv($s, 86400);
+        return $d === 1 ? 'yesterday' : "$d days ago";
+    };
     if ($manageAccounts) {
         $accessRoles = rows('SELECT r.role_id, r.role_name, COUNT(u.user_id) AS accounts,
             SUM(CASE WHEN u.is_active = 1 THEN 1 ELSE 0 END) AS active
-            FROM roles r LEFT JOIN users u ON u.role_id = r.role_id GROUP BY r.role_id, r.role_name ORDER BY r.role_id');
+            FROM roles r LEFT JOIN users u ON u.role_id = r.role_id AND u.user_id <> 1 GROUP BY r.role_id, r.role_name ORDER BY r.role_id');
         $active = array_sum(array_column($accessRoles, 'active'));
         $inactive = array_sum(array_column($accessRoles, 'accounts')) - $active;
         $maxRoleAccounts = max(1, ...array_column($accessRoles, 'accounts'));
-        $locked = rows('SELECT username, locked_until FROM users WHERE locked_until > NOW() ORDER BY locked_until');
+        $locked = rows('SELECT username, locked_until FROM users WHERE user_id <> 1 AND locked_until > NOW() ORDER BY locked_until');
         $noMfa = rows("SELECT u.username, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id
             JOIN role_permissions rp ON rp.role_id = u.role_id JOIN permissions p ON p.permission_id = rp.permission_id
-            WHERE p.perm_key = 'users.manage' AND u.mfa_enabled = 0 AND u.is_active = 1 ORDER BY u.username");
+            WHERE u.user_id <> 1 AND p.perm_key IN ('users.manage', 'auth.mfa') AND u.mfa_enabled = 0 AND u.is_active = 1 GROUP BY u.user_id, u.username, r.role_name ORDER BY u.username");
     }
     if ($viewAudit) {
         $eventLabels = [
@@ -380,77 +463,93 @@ if ($mode === 'admin'):
         $eventKeys = array_keys($eventLabels);
         $eventSlots = implode(',', array_fill(0, count($eventKeys), '?'));
         $recentEvents = rows("SELECT action, username, created_at FROM audit_logs WHERE action IN ($eventSlots)
-            AND created_at >= CURDATE() - INTERVAL 6 DAY ORDER BY log_id DESC LIMIT 4", $eventKeys);
+            AND created_at >= CURDATE() - INTERVAL 6 DAY ORDER BY log_id DESC LIMIT 6", $eventKeys);
         $failed = (int) val("SELECT COUNT(*) FROM audit_logs WHERE action IN ('LOGIN_FAILED','MFA_FAILED')
             AND created_at >= NOW() - INTERVAL 1 DAY");
     }
     ?>
+<?php if ($manageAccounts && $noMfa): ?>
+<div class="admin-callout" role="status">
+  <?= icon('alert') ?>
+  <div><strong><?= e($plural(count($noMfa), 'account that requires', 'accounts that require')) ?> two-factor sign-in <?= count($noMfa) === 1 ? 'has' : 'have' ?> not set it up yet.</strong>
+    <span>They will be asked to set it up at their next sign-in: <?= e(implode(', ', array_column($noMfa, 'username'))) ?>.</span></div>
+  <a class="btn btn-sm" href="<?= e(url('users.php' . (count($noMfa) === 1 ? '?q=' . urlencode($noMfa[0]['username']) : ''))) ?>">Review accounts</a>
+</div>
+<?php endif; ?>
+<?php if ($manageAccounts && $locked): ?>
+<div class="admin-callout" role="status">
+  <?= icon('alert') ?>
+  <div><strong><?= e($plural(count($locked), 'account is', 'accounts are')) ?> locked after repeated wrong passwords.</strong>
+    <span><?= e(implode(', ', array_column($locked, 'username'))) ?></span></div>
+  <a class="btn btn-sm" href="<?= e(url('users.php?status=locked')) ?>">Review locked accounts</a>
+</div>
+<?php endif; ?>
+
+<?php
+    $stat = fn(string $label, int $value, string $href, string $ic, string $note, bool $warn = false) =>
+        '<li><a class="admin-stat' . ($warn ? ' is-warn' : '') . '" href="' . e(url($href)) . '"><span class="st-top"><span class="st-ic">' . icon($ic) . '</span>' . e($label) . '</span>'
+        . '<strong>' . $value . '</strong><small>' . e($note) . '</small></a></li>';
+    $stats = '';
+    if ($manageAccounts) {
+        $stats .= $stat('Active accounts', $active, 'users.php?status=active', 'patients', 'of ' . ($active + $inactive) . ' accounts')
+            . $stat('Inactive accounts', $inactive, 'users.php?status=inactive', 'usercog', $inactive ? 'Cannot sign in' : 'None deactivated')
+            . $stat('Roles', count($accessRoles), 'roles.php', 'badge', 'With set permissions')
+            . $stat('Locked accounts', count($locked), 'users.php?status=locked', 'clock', $locked ? 'Needs review' : 'None locked', (bool) $locked)
+            . $stat('Missing two-factor', count($noMfa), 'users.php', 'shield', $noMfa ? 'Not set up yet' : 'All set up', (bool) $noMfa);
+    }
+    if ($viewAudit) {
+        $stats .= $stat('Failed sign-ins', $failed, 'audit_logs.php?action=LOGIN_FAILED', 'alert', 'Last 24 hours', $failed > 0);
+    }
+    if ($stats !== ''): ?>
+<ul class="admin-stats" aria-label="Account and security summary"><?= $stats ?></ul>
+<?php endif; ?>
+
 <div class="admin-grid">
   <?php if ($manageAccounts): ?>
-  <section class="panel admin-access" aria-labelledby="adAccess">
-    <header class="admin-access-head">
-      <div>
-        <h2 id="adAccess"><?= icon('shield') ?> Account access</h2>
-        <div class="admin-access-count"><strong><?= $active ?></strong> active <?= $active === 1 ? 'account' : 'accounts' ?></div>
-        <p><?= $inactive ?> inactive · <?= count($accessRoles) ?> roles</p>
-      </div>
-      <a class="btn" href="<?= e(url('users.php')) ?>">Manage accounts</a>
-    </header>
-    <div class="admin-role-body">
-      <div class="admin-section-heading"><h3>Accounts by role</h3><a href="<?= e(url('roles.php')) ?>">Roles &amp; permissions</a></div>
-      <ul class="admin-role-links">
-        <?php foreach ($accessRoles as $role): ?>
-        <li><a href="<?= e(url('roles.php?role=' . $role['role_id'])) ?>">
-          <span><?= e($role['role_name']) ?></span><small><?= e($plural((int) $role['accounts'], 'account', 'accounts')) ?></small>
-          <meter class="admin-role-bar" aria-hidden="true" min="0" max="<?= $maxRoleAccounts ?>" value="<?= (int) $role['accounts'] ?>"></meter>
-        </a></li>
-        <?php endforeach; ?>
-      </ul>
-    </div>
+  <section class="panel" aria-labelledby="adRoles">
+    <div class="card-head"><h2 id="adRoles">Accounts by role</h2><a href="<?= e(url('roles.php')) ?>">Roles &amp; permissions</a></div>
+    <table class="table table-stack admin-roles">
+      <thead><tr><th scope="col">Role</th><th scope="col" class="num">Accounts</th><th scope="col" class="num">Active</th><th scope="col"><span class="sr-only">Accounts in this role</span></th></tr></thead>
+      <tbody>
+      <?php foreach ($accessRoles as $role): ?>
+        <tr>
+          <td data-label="Role"><a href="<?= e(url('roles.php?role=' . $role['role_id'])) ?>"><?= e($role['role_name']) ?></a></td>
+          <td class="num" data-label="Accounts"><?= (int) $role['accounts'] ?></td>
+          <td class="num" data-label="Active"><?= (int) $role['active'] ?></td>
+          <td class="admin-row-link"><?php if ((int) $role['accounts'] > 0): ?><a href="<?= e(url('users.php?role_id=' . $role['role_id'])) ?>">View users</a><?php endif; ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
   </section>
   <?php endif; ?>
 
-  <?php if ($manageAccounts || $viewAudit): ?>
-  <div class="admin-review">
-    <section class="panel admin-security" aria-labelledby="adSecurity">
-      <h2 id="adSecurity">Security checks</h2>
-      <ul class="admin-checks">
-        <?php if ($manageAccounts): ?>
-        <li><span>Locked accounts</span><strong<?= $locked ? ' class="admin-warn"' : '' ?>><?= count($locked) ?></strong></li>
-        <li><span>Account managers missing two-factor sign-in</span><strong<?= $noMfa ? ' class="admin-warn"' : '' ?>><?= count($noMfa) ?></strong></li>
-        <?php endif; ?>
-        <?php if ($viewAudit): ?><li><span>Failed sign-ins in the last 24 hours</span><strong<?= $failed ? ' class="admin-warn"' : '' ?>><?= $failed ?></strong></li><?php endif; ?>
-      </ul>
-      <?php if ($manageAccounts && ($locked || $noMfa)): ?>
-      <details class="admin-account-issues">
-        <summary>Review affected accounts</summary>
-        <ul>
-          <?php foreach ($locked as $account): ?><li><a href="<?= e(url('users.php?q=' . urlencode($account['username']))) ?>"><?= e($account['username']) ?></a><span>Locked until <?= e(fmt_date($account['locked_until'], 'M j, g:i A')) ?></span></li><?php endforeach; ?>
-          <?php foreach ($noMfa as $account): ?><li><a href="<?= e(url('users.php?q=' . urlencode($account['username']))) ?>"><?= e($account['username']) ?></a><span><?= e($account['role_name']) ?> · Two-factor sign-in pending</span></li><?php endforeach; ?>
-        </ul>
-      </details>
-      <?php endif; ?>
-    </section>
-    <?php if ($viewAudit): ?>
-    <section class="panel admin-events" aria-labelledby="adEvents">
-      <div class="admin-section-heading"><div><h2 id="adEvents">Recent alerts and changes</h2><p>Last 7 days</p></div><a href="<?= e(url('audit_logs.php')) ?>">View audit log</a></div>
-      <?php if (!$recentEvents): ?>
-      <p class="admin-quiet"><?= icon('check') ?> No security alerts or access changes.</p>
-      <?php else: ?>
-      <ul class="admin-event-list">
-        <?php foreach ($recentEvents as $event): ?>
-        <li><a href="<?= e(url('audit_logs.php?' . http_build_query(['action' => $event['action'], 'username' => $event['username']]))) ?>">
-          <strong><?= e($eventLabels[$event['action']]) ?></strong>
-          <small><?= e($event['username'] ?: 'Unknown account') ?> · <?= e(fmt_date($event['created_at'], 'M j, g:i A')) ?></small>
-        </a></li>
-        <?php endforeach; ?>
-      </ul>
-      <?php endif; ?>
-    </section>
+  <?php if ($viewAudit): ?>
+  <section class="panel" aria-labelledby="adEvents">
+    <div class="card-head"><div><h2 id="adEvents">Recent activity</h2><p class="meta">Security alerts and access changes, last 7 days</p></div><a href="<?= e(url('audit_logs.php')) ?>">View audit log</a></div>
+    <?php if (!$recentEvents): ?>
+    <p class="admin-quiet"><?= icon('check') ?> No security alerts or access changes.</p>
+    <?php else: ?>
+    <ul class="admin-feed">
+      <?php foreach ($recentEvents as $event):
+          $warn = in_array($event['action'], ['LOGIN_FAILED', 'ACCOUNT_LOCKED', 'LOGIN_LOCKED', 'MFA_FAILED', 'SESSION_HIJACK'], true);
+          $ic = $warn ? 'alert' : ($event['action'] === 'MFA_RESET' ? 'shield' : 'usercog');
+          // failed sign-ins record the name that was typed, which may not be a real account
+          $who = $event['action'] === 'LOGIN_FAILED' ? 'Tried as ' . ($event['username'] ?: 'an empty name') : ($event['username'] ?: 'Unknown account'); ?>
+      <li><a href="<?= e(url('audit_logs.php?' . http_build_query(['action' => $event['action'], 'username' => $event['username']]))) ?>">
+        <span class="feed-ic <?= $warn ? 'sev-warn' : 'sev-info' ?>"><?= icon($ic) ?></span>
+        <span class="feed-body"><strong><?= e($eventLabels[$event['action']]) ?></strong><small><?= e($who) ?></small></span>
+        <time datetime="<?= e(date('c', strtotime($event['created_at']))) ?>" title="<?= e(fmt_date($event['created_at'], 'M j, Y g:i A')) ?>"><?= e($ago($event['created_at'])) ?></time>
+      </a></li>
+      <?php endforeach; ?>
+    </ul>
     <?php endif; ?>
-  </div>
+  </section>
   <?php endif; ?>
 </div>
-<?php endif;
+<?php if (can('reports.view')) {
+    clinic_overview();
+}
+endif;
 
 render_footer();

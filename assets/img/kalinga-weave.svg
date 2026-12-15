@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" fill="none" stroke="#439486" stroke-width="1.1">
+<defs><g id="petal"><path d="M26 27C13 7 37 -2 48 12C59 -2 83 7 70 27L40 57M31 24C21 9 40 5 48 20C56 5 75 9 65 24L36 53"/><path d="M38 30 48 20"/></g></defs>
+<use href="#petal"/><use href="#petal" transform="rotate(90 48 48)"/><use href="#petal" transform="rotate(180 48 48)"/><use href="#petal" transform="rotate(270 48 48)"/>
+<path d="M48 39Q50 46 57 48Q50 50 48 57Q46 50 39 48Q46 46 48 39Z" fill="#bd913a" stroke="none"/>
+</svg>

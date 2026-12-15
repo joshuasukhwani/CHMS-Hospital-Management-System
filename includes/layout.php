@@ -42,6 +42,13 @@ function icon(string $name, string $class = 'i'): string
     return '<svg class="' . e($class) . '" aria-hidden="true" focusable="false"><use href="' . e(url('assets/img/icons.svg#' . $name)) . '"></use></svg>';
 }
 
+/** URL of a static file with its modification time, so browsers fetch a changed file at once instead of a cached copy. */
+function asset(string $path): string
+{
+    $file = APP_ROOT . '/' . $path;
+    return url($path) . (is_file($file) ? '?v=' . filemtime($file) : '');
+}
+
 /**
  * $opts: 'sub' => subtitle text, 'actions' => trusted HTML for the header buttons, 'back' => [label, path],
  *        'head' => false to skip the visible page header (the page renders its own, e.g. a patient band).
@@ -51,6 +58,7 @@ function icon(string $name, string $class = 'i'): string
 function render_header(string $title, string $active = '', array $opts = []): void
 {
     $u = current_user();
+    $GLOBALS['auth_frame'] = !$u || !empty($opts['frame']);
     $active = $active ?: basename($_SERVER['SCRIPT_NAME'] ?? '');
     $timeout = (int) config('session_timeout');
     ?>
@@ -62,35 +70,31 @@ function render_header(string $title, string $active = '', array $opts = []): vo
 <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 <meta name="base-url" content="<?= e(base_url()) ?>">
 <meta name="session-timeout" content="<?= $timeout ?>">
-<title><?= e($title) ?> · <?= e(config('app_name')) ?></title>
-<link rel="icon" href="<?= e(url('assets/img/favicon.svg')) ?>" type="image/svg+xml">
-<link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
-<link rel="stylesheet" href="<?= e(url('assets/css/workspace.css')) ?>">
+<title><?= e($title) ?> · <?= e(config('short_name')) ?></title>
+<link rel="icon" href="<?= e(asset('assets/img/kalinga.svg')) ?>" type="image/svg+xml">
+<script src="<?= e(asset('assets/js/theme.js')) ?>"></script>
+<link rel="stylesheet" href="<?= e(asset('assets/css/style.css')) ?>">
+<link rel="stylesheet" href="<?= e(asset('assets/css/workspace.css')) ?>">
 </head>
 <body class="ws">
 <a class="skip-link" href="#main">Skip to main content</a>
-<?php if ($u): ?>
-<header class="ws-head">
-  <div class="ws-bar">
-    <a class="ws-brand" href="<?= e(url('index.php')) ?>">
-      <svg class="brand-mark" aria-hidden="true" focusable="false"><use href="<?= e(url('assets/img/icons.svg#mark')) ?>"></use></svg>
-      <span><strong><?= e(config('clinic_name')) ?></strong><small><?= e(config('app_name')) ?> · <?= e($u['role_name']) ?></small></span>
-    </a>
-    <?php if (can('patients.view')): ?>
-    <form class="ws-search" method="get" action="<?= e(url('patients.php')) ?>" role="search">
-      <label class="sr-only" for="quickSearch">Find a patient</label>
-      <?= icon('search') ?><input type="search" id="quickSearch" name="q" placeholder="Find a patient by name, code or mobile" maxlength="100" autocomplete="off">
-    </form>
-    <?php endif; ?>
-    <div class="ws-user">
-      <span class="session-timer" id="sessionTimer"></span>
-      <a href="<?= e(url('profile.php')) ?>" class="user-name"><?= e($u['full_name']) ?><small><?= e($u['role_name']) ?></small></a>
-      <form method="post" action="<?= e(url('logout.php')) ?>"><?= csrf_field() ?><button class="btn btn-sm btn-ghost" type="submit"><?= icon('logout') ?><span>Sign out</span></button></form>
-    </div>
-    <button class="btn ws-menu" id="menuBtn" type="button" aria-controls="sidebar" aria-expanded="false"><?= icon('menu') ?><span>Menu</span></button>
-  </div>
+<?php if (!$GLOBALS['auth_frame']): ?>
+<?php
+    $crumb = [$title, ''];
+    foreach (nav_items() as $section => $items) {
+        foreach ($items as $it) {
+            if ($it[1] === $active && $section !== 'Main') { $crumb[1] = $section; }
+        }
+    }
+    $initials = '';
+    foreach (array_slice(preg_split('/\s+/', trim($u['full_name'])), 0, 2) as $w) { $initials .= mb_strtoupper(mb_substr($w, 0, 1)); }
+?>
+<div class="ws-shell">
   <nav class="ws-nav" id="sidebar" aria-label="Main navigation">
-    <div class="ws-nav-head"><strong>Go to</strong><button class="btn btn-icon" id="navClose" type="button" aria-label="Close menu"><?= icon('close') ?></button></div>
+    <div class="ws-nav-head">
+      <a class="ws-brand" href="<?= e(url('index.php')) ?>"><img class="brand-mark" src="<?= e(asset('assets/img/kalinga.svg')) ?>" alt=""><strong class="kalinga-name"><?= e(config('short_name')) ?></strong></a>
+      <button class="btn btn-icon" id="navClose" type="button" aria-label="Close menu"><?= icon('close') ?></button>
+    </div>
     <?php foreach (nav_items() as $section => $items):
         $visible = array_filter($items, fn($i) => can_any($i[2]));
         if (!$visible) continue; ?>
@@ -98,11 +102,39 @@ function render_header(string $title, string $active = '', array $opts = []): vo
       <?php foreach ($visible as [$label, $href, , $ic]): ?><a class="nav-link" href="<?= e(url($href)) ?>"<?= $active === $href ? ' aria-current="page"' : '' ?>><?= icon($ic) ?><span><?= e($label) ?></span></a><?php endforeach; ?>
     </div>
     <?php endforeach; ?>
-    <div class="ws-nav-user"><a href="<?= e(url('profile.php')) ?>" class="nav-link"><?= icon('usercog') ?><span><?= e($u['full_name']) ?>, my account</span></a>
-      <form method="post" action="<?= e(url('logout.php')) ?>"><?= csrf_field() ?><button class="btn btn-block" type="submit"><?= icon('logout') ?><span>Sign out</span></button></form></div>
   </nav>
+  <div class="ws-col">
+<header class="ws-head">
+  <div class="ws-bar">
+    <button class="btn ws-menu" id="menuBtn" type="button" aria-controls="sidebar" aria-expanded="false"><?= icon('menu') ?><span class="sr-only">Menu</span></button>
+    <a class="ws-brand ws-bar-brand" href="<?= e(url('index.php')) ?>"><img class="brand-mark" src="<?= e(asset('assets/img/kalinga.svg')) ?>" alt=""><strong class="kalinga-name"><?= e(config('short_name')) ?></strong></a>
+    <div class="ws-crumb"><?php if ($crumb[1] !== ''): ?><span><?= e($crumb[1]) ?></span><span class="sep" aria-hidden="true">/</span><?php endif; ?><strong><?= e($crumb[0]) ?></strong></div>
+    <button type="button" class="ws-cmdk" id="cmdkOpen" aria-label="Search pages<?= can('patients.view') ? ' and patients' : '' ?>" aria-haspopup="dialog" data-patients="<?= can('patients.view') ? e(url('patients.php')) : '' ?>"><?= icon('search') ?><span><?= can('patients.view') ? 'Find a patient or page' : 'Jump to a page' ?></span><kbd>Ctrl K</kbd></button>
+    <div class="ws-user">
+      <span class="session-timer" id="sessionTimer"></span>
+      <div class="theme-switch" role="group" aria-label="Colour theme">
+        <button type="button" data-set-theme="light" aria-pressed="false"><?= icon('sun') ?><span class="lbl">Light</span></button>
+        <button type="button" data-set-theme="dark" aria-pressed="false"><?= icon('moon') ?><span class="lbl">Dark</span></button>
+      </div>
+      <details class="ws-account">
+        <summary aria-label="Account menu for <?= e($u['full_name']) ?>"><span class="avatar" aria-hidden="true"><?= e($initials) ?></span><span class="ws-account-name"><?= e($u['full_name']) ?><small><?= e($u['role_name']) ?></small></span></summary>
+        <div class="ws-account-menu">
+          <div class="ws-account-who"><strong><?= e($u['full_name']) ?></strong><small><?= e($u['role_name']) ?></small></div>
+          <a href="<?= e(url('profile.php')) ?>"><?= icon('usercog') ?>My account</a>
+          <form method="post" action="<?= e(url('logout.php')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout') ?>Sign out</button></form>
+        </div>
+      </details>
+    </div>
+  </div>
 </header>
 <div class="backdrop" id="navBackdrop"></div>
+<dialog class="cmdk" id="cmdk" aria-label="Search and jump">
+  <div class="cmdk-box">
+    <div class="cmdk-input"><?= icon('search') ?><input id="cmdkInput" type="text" role="combobox" aria-expanded="true" aria-controls="cmdkList" aria-autocomplete="list" placeholder="<?= can('patients.view') ? 'Page, patient name, ID or mobile' : 'Type a page name' ?>" autocomplete="off" maxlength="100"><kbd>Esc</kbd></div>
+    <ul id="cmdkList" role="listbox" aria-label="Results"></ul>
+    <div class="cmdk-foot"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</dialog>
 <main class="ws-main" id="main" tabindex="-1">
 <?php else: ?>
 <div class="auth-wrap"><main class="auth-inner" id="main" tabindex="-1">
@@ -110,7 +142,7 @@ function render_header(string $title, string $active = '', array $opts = []): vo
     <?php $fl = take_flashes(); if ($fl): ?><div class="flash-region" role="status"><?php foreach ($fl as $f): ?>
       <div class="alert alert-<?= e($f['type']) ?>"><?= icon($f['type'] === 'success' ? 'check' : 'alert') ?><div><?= e($f['message']) ?></div></div>
     <?php endforeach; ?></div><?php endif;
-    if ($u && ($opts['head'] ?? true)) {
+    if (!$GLOBALS['auth_frame'] && ($opts['head'] ?? true)) {
         page_head($title, $opts);
     }
 }
@@ -127,12 +159,50 @@ function page_head(string $title, array $opts = []): void
     </div>
 <?php }
 
+/**
+ * Sign-in frame (security-print identity) shared by login, MFA and the forced password change.
+ * Pages call render_header(..., ['frame' => true]) when signed in, then auth_frame_open() / auth_frame_close().
+ */
+function auth_frame_open(): void
+{ ?>
+<div class="login">
+  <header class="login-bar">
+    <div class="theme-switch" role="group" aria-label="Colour theme">
+      <button type="button" data-set-theme="light" aria-pressed="false"><?= icon('sun') ?><span class="lbl">Light</span></button>
+      <button type="button" data-set-theme="dark" aria-pressed="false"><?= icon('moon') ?><span class="lbl">Dark</span></button>
+    </div>
+  </header>
+  <div class="login-body">
+    <section class="login-side">
+      <div class="login-card">
+<?php }
+
+function auth_frame_close(): void
+{ ?>
+      </div>
+    </section>
+    <aside class="kalinga-panel" aria-label="About Kalinga">
+      <div class="kalinga-logo">
+        <img src="<?= e(asset('assets/img/kalinga.png')) ?>" alt="<?= e(config('app_name')) ?>" fetchpriority="high">
+        <img class="brand-type" src="<?= e(asset('assets/img/kalinga.png')) ?>" alt="" aria-hidden="true">
+      </div>
+      <div class="kalinga-copy">
+        <h2>Care that stays connected.</h2>
+        <p>Book appointments, review past visits, and check your prescriptions in one place.</p>
+      </div>
+    </aside>
+  </div>
+  <footer class="login-foot"><span>&copy; <?= date('Y') ?> <?= e(config('clinic_name')) ?></span><span>Authorized use only</span></footer>
+</div>
+<?php }
+
 function render_footer(): void
 {
-    $u = current_user();
-    if ($u): ?>
+    if (empty($GLOBALS['auth_frame'])): ?>
 </main>
 <footer class="ws-foot"><?= e(config('clinic_name')) ?>. Authorized personnel only; access to records is logged.</footer>
+  </div>
+</div>
 <dialog class="session" id="sessionDialog" aria-labelledby="sessionTitle">
   <h2 id="sessionTitle">Still there?</h2>
   <p>You will be signed out in <strong id="sessionLeft">1:00</strong> because of inactivity. Unsaved changes on this page will be lost.</p>
@@ -142,7 +212,7 @@ function render_footer(): void
 <?php else: ?>
 </main></div>
 <?php endif; ?>
-<script src="<?= e(url('assets/js/app.js')) ?>"></script>
+<script src="<?= e(asset('assets/js/app.js')) ?>"></script>
 </body>
 </html>
 <?php

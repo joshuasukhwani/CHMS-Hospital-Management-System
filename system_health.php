@@ -72,7 +72,8 @@ render_header('System health', '', [
 ]);
 ?>
 <div class="health-layout">
-  <section class="health-overview" aria-labelledby="health-overview-title">
+  <section class="health-overview<?= $reviewCount ? ' is-warn' : '' ?>" aria-labelledby="health-overview-title">
+    <span class="health-status-ic"><?= icon($reviewCount ? 'alert' : 'check') ?></span>
     <div>
       <p class="health-kicker"><?= icon('pulse') ?> Current checks</p>
       <h2 id="health-overview-title"><?= $reviewCount

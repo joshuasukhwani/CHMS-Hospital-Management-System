@@ -120,13 +120,22 @@ if (($action === 'new' || $action === 'edit') && can('doctors.manage')) {
     exit;
 }
 
+[$orderBy, $sortControl] = list_sort([
+    'doctor' => ['Doctor', 'd.doctor_name', 'text'],
+    'license' => ['License', 'd.license_no', 'text'],
+    'specialty' => ['Specialization', 'd.specialization', 'text'],
+    'fee' => ['Fee', 'd.consultation_fee', 'number'],
+    'room' => ['Room', 'd.room_no', 'text'],
+    'status' => ['Status', 'CAST(d.employee_status AS CHAR)', 'text'],
+], 'd.doctor_id');
 $list = rows("SELECT d.*, (SELECT GROUP_CONCAT(CONCAT(LEFT(ELT(day_of_week,'Mon','Tue','Wed','Thu','Fri','Sat','Sun'),3), ' ', TIME_FORMAT(start_time,'%l%p'), '-', TIME_FORMAT(end_time,'%l%p')) ORDER BY day_of_week SEPARATOR ', ')
-              FROM doctor_schedules s WHERE s.doctor_id = d.doctor_id) AS schedule FROM v_doctors d ORDER BY d.doctor_name");
+              FROM doctor_schedules s WHERE s.doctor_id = d.doctor_id) AS schedule FROM v_doctors d ORDER BY $orderBy");
 render_header('Doctors', '', ['sub' => 'Clinic schedule, fees and rooms. Booking uses these schedules to offer free slots.',
     'actions' => can('doctors.manage') ? '<a class="btn btn-primary" href="' . e(url('doctors.php?action=new')) . '">' . icon('plus') . 'Add doctor</a>' : '']);
 ?>
 <div class="toolbar">
   <label>Filter this list<input type="search" class="js-table-filter" data-table="doctorTable" data-count="docCount" placeholder="Name, specialization, room"></label>
+  <form method="get" class="inline-form"><?= $sortControl ?><button class="btn" type="submit">Apply</button></form>
   <span class="muted small" id="docCount" role="status" aria-live="polite"></span>
   <?php if (can('doctors.manage')): ?>
   <div class="actions">
@@ -136,9 +145,9 @@ render_header('Doctors', '', ['sub' => 'Clinic schedule, fees and rooms. Booking
   <?php endif; ?>
 </div>
 <div class="panel">
-  <div class="table-wrap"><table class="table table-stack" id="doctorTable"><thead><tr><th>Doctor</th><th>Specialization</th><th>License</th><th>Fee</th><th>Room</th><th>Schedule</th><th>Status</th><th></th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table table-stack" id="doctorTable"><thead><tr><th>License</th><th>Doctor</th><th>Specialization</th><th>Fee</th><th>Room</th><th>Schedule</th><th>Status</th><th></th></tr></thead><tbody>
   <?php foreach ($list as $d): ?>
-    <tr><td data-label="Doctor"><?= e($d['doctor_name']) ?></td><td data-label="Specialization"><?= e($d['specialization']) ?></td><td data-label="License"><?= e($d['license_no']) ?></td><td data-label="Fee"><?= money($d['consultation_fee']) ?></td>
+    <tr><td data-label="License"><?= e($d['license_no']) ?></td><td data-label="Doctor"><?= e($d['doctor_name']) ?></td><td data-label="Specialization"><?= e($d['specialization']) ?></td><td data-label="Fee"><?= money($d['consultation_fee']) ?></td>
       <td data-label="Room"><?= e($d['room_no'] ?: '—') ?></td><td data-label="Schedule" class="small"><?= e($d['schedule'] ?: '—') ?></td><td data-label="Status"><?= badge($d['employee_status']) ?></td>
       <td class="actions-cell"><?php if (can('doctors.manage')): ?><a class="btn btn-sm" href="<?= e(url('doctors.php?action=edit&id=' . $d['doctor_id'])) ?>">Edit</a><?php endif; ?></td></tr>
   <?php endforeach; if (!$list) echo empty_row(8, 'No doctors yet.', 'Add the person in Employees (Medical department), then add them here.'); ?>

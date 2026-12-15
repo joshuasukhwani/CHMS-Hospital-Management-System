@@ -84,7 +84,7 @@ render_header('Audit logs', '', ['sub' => 'Review security events, account chang
     'actions' => '<a class="btn" href="' . e(qs(['export' => 'csv', 'page' => null])) . '">' . icon('download') . 'Export CSV</a>']);
 ?>
 <section class="panel audit-panel" aria-labelledby="audit-results">
-  <div class="audit-overview">
+  <div class="audit-overview list-bar">
     <div>
       <h2 id="audit-results"><?= number_format($total) ?> matching <?= $total === 1 ? 'event' : 'events' ?></h2>
       <p><?= icon('calendar') ?><span><?= e(fmt_date($from)) ?> – <?= e(fmt_date($to)) ?></span></p>
@@ -154,7 +154,7 @@ render_header('Audit logs', '', ['sub' => 'Review security events, account chang
   <?php else: ?>
     <?= empty_state('No matching events', 'Try a wider date range or change the filters.') ?>
   <?php endif; ?>
-  <div class="audit-list-foot">
+  <div class="audit-list-foot list-foot">
     <p><?= icon('shield') ?> Entries are read-only. Views and exports are recorded.</p>
     <?= pager($pg) ?>
   </div>

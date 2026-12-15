@@ -41,6 +41,7 @@ render_header('Appointments', '', [
 ]);
 ?>
 <div id="appointmentsApp"
+     data-can-visits="<?= can('consultations.view') ? 1 : 0 ?>"
      data-can-manage="<?= can('appointments.manage') ? 1 : 0 ?>"
      data-today="<?= date('Y-m-d') ?>"
      data-can-patients="<?= can('patients.view') ? 1 : 0 ?>">
@@ -50,7 +51,7 @@ render_header('Appointments', '', [
     <h2 id="apptFormTitle">Book an appointment</h2>
     <div class="form-grid">
       <label class="span-2">Patient *
-        <input id="apPatientSearch" list="patientList" placeholder="Type at least 2 letters of the name or code" autocomplete="off"
+        <input id="apPatientSearch" list="patientList" placeholder="Enter 2+ characters of a name or ID" autocomplete="off"
                value="<?= $prePatient ? e($prePatient['patient_code'] . ' — ' . $prePatient['name']) : '' ?>" required aria-describedby="apPatientHint">
         <span class="hint" id="apPatientHint">Pick from the suggestions. New patient? <a href="<?= e(url('patients.php?action=new')) ?>">Register first</a>.</span>
         <datalist id="patientList"></datalist>
@@ -73,8 +74,9 @@ render_header('Appointments', '', [
       <label>To<input type="date" id="fTo" name="to" value="<?= e($to) ?>"></label>
       <label>Doctor<select id="fDoctor" name="doctor_id"><?= options($doctors, 'doctor_id', 'doctor_name', $docSel, 'All doctors') ?></select></label>
       <label>Status<select id="fStatus" name="status"><option value="">All statuses</option><option value="active"<?= selected($status, 'active') ?>>All except cancelled</option><?= enum_options(APPT_STATUSES, $status) ?></select></label>
-      <label>Patient<input type="search" id="fSearch" name="q" value="<?= e(get('q')) ?>" placeholder="Name or code"></label>
-      <button class="btn" type="submit">Apply</button>
+      <label>Patient<input type="search" id="fSearch" name="q" value="<?= e(get('q')) ?>" placeholder="Patient name or ID"></label>
+      <?= appointment_sort()[1] ?>
+    <button class="btn" type="submit">Apply</button>
     </div>
   </form>
   </details>
@@ -83,8 +85,8 @@ render_header('Appointments', '', [
   <section class="panel" aria-labelledby="apptListTitle">
     <div class="card-head"><h2 id="apptListTitle">Appointments</h2><span class="meta" id="apptCount" role="status" aria-live="polite"></span></div>
     <div class="table-wrap"><table class="table table-stack">
-      <thead><tr><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Reason</th><th scope="col">Status</th><th scope="col" class="text-right">Actions</th></tr></thead>
-      <tbody id="apptRows"><tr><td colspan="7" class="empty">Loading appointments…</td></tr></tbody>
+      <thead><tr><th scope="col">Patient ID</th><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Reason</th><th scope="col">Status</th><th scope="col" class="text-right">Actions</th></tr></thead>
+      <tbody id="apptRows"><tr><td colspan="8" class="empty">Loading appointments…</td></tr></tbody>
     </table></div>
   </section>
 

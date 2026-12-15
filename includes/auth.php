@@ -19,10 +19,31 @@ function load_user(int $userId): ?array
                 WHERE u.user_id = ?', [$userId]);
 }
 
-function load_permissions(int $roleId): array
+function role_description(array $role): string
+{
+    return match ($role['role_name']) {
+        'Nurse' => 'Records vitals for checked-in patients and enters lab results.',
+        'Receptionist' => 'Registers patients, manages appointments and checks patients in.',
+        default => (string) $role['description'],
+    };
+}
+
+// null means the administrator can configure this grant.
+function fixed_role_grant(string $role, string $key): ?bool
+{
+    if ($key === 'dashboard.view') return $role !== 'Patient';
+    if ($key === 'portal.self' && $role !== 'Patient') return false;
+    if ($role === 'Nurse' && $key === 'appointments.view') return false;
+    if ($key === 'appointments.manage' && $role !== 'Receptionist') return false;
+    return null;
+}
+
+function load_permissions(int $roleId, string $role): array
 {
     $list = rows('SELECT p.perm_key FROM role_permissions rp JOIN permissions p ON p.permission_id = rp.permission_id WHERE rp.role_id = ?', [$roleId]);
-    return array_column($list, 'perm_key');
+    $keys = array_fill_keys(array_column($list, 'perm_key'), true);
+    $keys['dashboard.view'] = true;
+    return array_values(array_filter(array_keys($keys), fn($key) => fixed_role_grant($role, $key) ?? true));
 }
 
 function current_user(): ?array
@@ -79,7 +100,7 @@ function require_perm(string ...$perms): void
  * - re-loads the user from the DB on each request (deactivated / locked users are kicked out immediately)
  * - binds the session to the browser (simple session hijacking protection)
  */
-function require_login(bool $allowPasswordChange = false): array
+function require_login(bool $allowPasswordChange = false, bool $background = false): array
 {
     $isApi = defined('IS_API');
     $fail = function (string $reason) use ($isApi) {
@@ -115,7 +136,7 @@ function require_login(bool $allowPasswordChange = false): array
         $fail('disabled');
     }
 
-    $_SESSION['last_activity'] = time();
+    if (!$background) $_SESSION['last_activity'] = time();
     // rotate session id every 10 minutes
     if (time() - ($_SESSION['rotated_at'] ?? 0) > 600) {
         session_regenerate_id(true);
@@ -123,7 +144,7 @@ function require_login(bool $allowPasswordChange = false): array
     }
 
     $GLOBALS['CURRENT_USER'] = $user;
-    $GLOBALS['PERMISSIONS'] = load_permissions((int) $user['role_id']);
+    $GLOBALS['PERMISSIONS'] = load_permissions((int) $user['role_id'], $user['role_name']);
     db_set_actor((int) $user['user_id']);
 
     // R04: a role or permission change takes effect on the next request; if the new privileges need MFA, the
@@ -172,12 +193,15 @@ function session_fingerprint(): string
     return hash('sha256', ($_SERVER['HTTP_USER_AGENT'] ?? '') . '|chms');
 }
 
-/** MFA is required for users who enrolled, for the configured roles, and for any role that can manage accounts. */
+/**
+ * MFA is required for users who enrolled, for the configured roles, for any role given auth.mfa ("Require two-factor
+ * sign-in", which grants nothing else), and always for any role that can manage accounts.
+ */
 function mfa_required_for(array $user, ?array $perms = null): bool
 {
-    $perms ??= load_permissions((int) $user['role_id']);
+    $perms ??= load_permissions((int) $user['role_id'], $user['role_name']);
     return $user['mfa_enabled'] || in_array($user['role_name'], config('mfa_required_roles', []), true)
-        || in_array('users.manage', $perms, true);
+        || in_array('auth.mfa', $perms, true) || in_array('users.manage', $perms, true);
 }
 
 function privilege_fingerprint(array $user, array $perms): string
@@ -189,6 +213,28 @@ function privilege_fingerprint(array $user, array $perms): string
 /** Final step of login (after password and, if needed, MFA) */
 function complete_login(array $user): void
 {
+    $fresh = load_user((int) $user['user_id']);
+    if (!$fresh || !$fresh['is_active'] || strtotime($fresh['locked_until'] ?? '') > time()
+        || $fresh['password_hash'] !== $user['password_hash'] || $fresh['email'] !== $user['email']
+        || (mfa_required_for($fresh) && empty($_SESSION['mfa_pending']))) {
+        end_session();
+        redirect('login.php?m=invalid');
+    }
+    if (!array_key_exists('gmail_otp_enabled', $fresh)) {
+        throw new RuntimeException('Complete the CHMS Gmail database update before signing in.');
+    }
+    if ($fresh['gmail_otp_enabled']) {
+        session_regenerate_id(true);
+        $_SESSION = ['gmail' => ['id' => (int) $fresh['user_id'], 'stamp' => gmail_stamp($fresh),
+            'start' => time(), 'attempts' => 0]];
+        $_SESSION['gmail']['error'] = gmail_send_code($fresh);
+        redirect('gmail_otp.php');
+    }
+    finish_verified_login($fresh);
+}
+
+function finish_verified_login(array $user): void
+{
     session_regenerate_id(true);
     unset($_SESSION['mfa_pending'], $_SESSION['mfa_setup_secret'], $_SESSION['mfa_tries']);
     $_SESSION['uid'] = (int) $user['user_id'];
@@ -197,7 +243,7 @@ function complete_login(array $user): void
     $_SESSION['last_activity'] = time();
     $_SESSION['rotated_at'] = time();
     $_SESSION['fingerprint'] = session_fingerprint();
-    $_SESSION['priv'] = privilege_fingerprint($user, load_permissions((int) $user['role_id']));
+    $_SESSION['priv'] = privilege_fingerprint($user, load_permissions((int) $user['role_id'], $user['role_name']));
     $_SESSION['priv_role'] = $user['role_name'];
     unset($_SESSION['mfa_reason']);
     q('UPDATE users SET last_login_at = NOW(), failed_attempts = 0, locked_until = NULL WHERE user_id = ?', [$user['user_id']]);

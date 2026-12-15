@@ -240,7 +240,7 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
     $f = fn($k) => e(old($k, $p[$k] ?? ''));
     render_header($id ? 'Edit patient details' : 'Register a patient', '', [
         'back' => $id ? ['Back to chart', 'patients.php?action=view&id=' . $id] : ['Patients', $backToList],
-        'sub' => $id ? $p['last_name'] . ', ' . $p['first_name'] . ' (' . $p['patient_code'] . ')' : 'Fields marked * are required. A patient code is assigned when you save.',
+        'sub' => $id ? $p['last_name'] . ', ' . $p['first_name'] . ' (' . $p['patient_code'] . ')' : 'Fields marked * are required. A patient ID is assigned when you save.',
     ]);
     ?>
     <form method="post" class="panel js-validate" novalidate>
@@ -293,53 +293,64 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
     exit;
 }
 
-// ---------- LIST (search via stored procedure or paged list) ----------
+// ---------- Search and paged list ----------
 $search = get('q');
 $archived = can('patients.archive') && get('archived') === '1';
 $_SESSION['return']['patients'] = 'patients.php' . qs();      // "Back to patients" returns to this search/page
+[$orderBy, $sortControl] = list_sort([
+    'name' => ['Name', ['last_name', 'first_name', 'middle_name'], 'text'],
+    'code' => ['Patient ID', 'patient_code', 'number'],
+    'age' => ['Age', 'age', 'age'],
+    'sex' => ['Sex', 'CAST(sex AS CHAR)', 'text'],
+    'mobile' => ['Mobile', 'contact_no', 'text'],
+], 'patient_id');
+$where = $archived ? '1=1' : 'is_archived = 0';
+$params = [];
 if ($search !== '') {
-    $list = call_proc('CALL sp_search_patients(?, ?)', [$search, $archived ? 1 : 0])[0] ?? [];
-    $pg = ['total' => count($list), 'pages' => 1, 'page' => 1];
-    audit_log('SEARCH', 'patients', null, 'Searched patients: ' . mb_substr($search, 0, 60) . ' (' . count($list) . ' found)');
-} else {
-    $where = $archived ? '1=1' : 'is_archived = 0';
-    $pg = paginate((int) val("SELECT COUNT(*) FROM patients WHERE $where"));
-    $list = rows("SELECT patient_id, patient_code, first_name, middle_name, last_name, birth_date, sex, contact_no, is_archived,
-                         TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) AS age
-                  FROM patients WHERE $where ORDER BY last_name, first_name LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params ?? []);
+    $where .= " AND (patient_code LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+                OR CONCAT(first_name, ' ', last_name) LIKE ? OR contact_no LIKE ?)";
+    $params = array_fill(0, 5, "%$search%");
+}
+$pg = paginate((int) val("SELECT COUNT(*) FROM patients WHERE $where", $params));
+$list = rows("SELECT patient_id, patient_code, first_name, middle_name, last_name, birth_date, sex, contact_no, is_archived,
+                    TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) AS age
+              FROM patients WHERE $where ORDER BY $orderBy LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+if ($search !== '') {
+    audit_log('SEARCH', 'patients', null, 'Searched patients: ' . mb_substr($search, 0, 60) . ' (' . $pg['total'] . ' found)');
 }
 
 render_header('Patients', '', [
-    'sub' => 'Search by name, patient code or mobile number.',
+    'sub' => 'Search by name, patient ID or mobile number.',
     'actions' => can('patients.create') ? '<a class="btn btn-primary" href="' . e(url('patients.php?action=new')) . '">' . icon('plus') . 'Register patient</a>' : '',
 ]);
 ?>
 <form method="get" class="toolbar" role="search" aria-label="Search patients">
   <div class="filters">
-    <label>Search<input type="search" name="q" value="<?= e($search) ?>" placeholder="Name, code or mobile" maxlength="100"></label>
+    <label>Search<input type="search" name="q" value="<?= e($search) ?>" placeholder="Name, ID or mobile" maxlength="100"></label>
     <?php if (can('patients.archive')): ?><label class="check"><input type="checkbox" name="archived" value="1"<?= checked($archived) ?>> Include archived</label><?php endif; ?>
+    <?= $sortControl ?>
     <button class="btn" type="submit"><?= icon('search') ?>Search</button>
   </div>
 </form>
 <?= filter_chips(['q' => $search !== '' ? '“' . $search . '”' : '', 'archived' => $archived ? 'Including archived' : ''], 'patients.php') ?>
 <section class="panel" aria-labelledby="plTitle">
-  <div class="card-head"><h2 id="plTitle"><?= $search !== '' ? 'Search results' : 'All patients' ?></h2><span class="meta"><?= (int) $pg['total'] ?> patient(s)</span></div>
+  <div class="card-head"><h2 id="plTitle"><?= $search !== '' ? 'Search results' : 'All patients' ?></h2><span class="meta"><?= (int) $pg['total'] ?> <?= (int) $pg['total'] === 1 ? 'patient' : 'patients' ?></span></div>
   <div class="table-wrap"><table class="table table-stack">
-    <thead><tr><th scope="col">Patient</th><th scope="col">Code</th><th scope="col">Sex</th><th scope="col">Age</th><th scope="col">Mobile</th><th scope="col" class="text-right">Chart</th></tr></thead>
+    <thead><tr><th scope="col">Patient ID</th><th scope="col">Patient</th><th scope="col">Sex</th><th scope="col">Age</th><th scope="col">Mobile</th><th scope="col" class="text-right">Chart</th></tr></thead>
     <tbody>
     <?php foreach ($list as $r): ?>
       <tr>
+        <td data-label="Patient ID"><?= e($r['patient_code']) ?></td>
         <td data-label="Patient"><a href="<?= e(url('patients.php?action=view&id=' . $r['patient_id'])) ?>"><strong><?= e($r['last_name'] . ', ' . $r['first_name'] . ' ' . ($r['middle_name'] ?? '')) ?></strong></a> <?= $r['is_archived'] ? badge('Archived') : '' ?></td>
-        <td data-label="Code"><?= e($r['patient_code']) ?></td>
         <td data-label="Sex"><?= e($r['sex']) ?></td><td data-label="Age"><?= (int) $r['age'] ?></td><td data-label="Mobile"><?= e($r['contact_no'] ?: '—') ?></td>
         <td class="actions-cell"><a class="btn btn-sm" href="<?= e(url('patients.php?action=view&id=' . $r['patient_id'])) ?>">Open chart</a></td>
       </tr>
     <?php endforeach;
     if (!$list) echo empty_row(6, $search !== '' ? 'No patient matches “' . $search . '”.' : 'No patients registered yet.',
-        $search !== '' ? 'Check the spelling, try the patient code or mobile number, or register a new patient.' : '',
+        $search !== '' ? 'Check the spelling, try the patient ID or mobile number, or register a new patient.' : '',
         can('patients.create') ? '<a class="btn btn-primary" href="' . e(url('patients.php?action=new')) . '">Register patient</a>' : ''); ?>
     </tbody>
   </table></div>
-  <?= $search === '' ? pager($pg) : '' ?>
+  <?= pager($pg) ?>
 </section>
 <?php render_footer();

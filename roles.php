@@ -13,6 +13,14 @@ foreach (rows('SELECT role_id, permission_id FROM role_permissions') as $rp) {
     $matrix[$rp['role_id']][$rp['permission_id']] = true;
 }
 
+foreach ($roles as $r) {
+    foreach ($perms as $p) {
+        $rule = fixed_role_grant($r['role_name'], $p['perm_key']);
+        if ($rule === true) $matrix[$r['role_id']][$p['permission_id']] = true;
+        if ($rule === false) unset($matrix[$r['role_id']][$p['permission_id']]);
+    }
+}
+
 if (is_post()) {
     verify_csrf();
     $roleId = int_param('role_id');
@@ -21,6 +29,13 @@ if (is_post()) {
     $new = array_map('intval', (array) ($_POST['perm'] ?? []));
     $validIds = array_map('intval', array_column($perms, 'permission_id'));
     $new = array_values(array_intersect($new, $validIds));
+
+    foreach ($perms as $p) {
+        $rule = fixed_role_grant($role['role_name'], $p['perm_key']);
+        $id = (int) $p['permission_id'];
+        if ($rule === true && !in_array($id, $new, true)) $new[] = $id;
+        if ($rule === false) $new = array_values(array_diff($new, [$id]));
+    }
 
     // lock-out protection: the administrator role always keeps users.manage
     $um = (int) val("SELECT permission_id FROM permissions WHERE perm_key = 'users.manage'");
@@ -52,9 +67,9 @@ $rolesById = array_column($roles, null, 'role_id');
 $selected = $rolesById[int_param('role')] ?? $roles[0];
 $sel = (int) $selected['role_id'];
 $granted = $matrix[$sel] ?? [];
-$accounts = array_column(rows('SELECT role_id, COUNT(*) AS total FROM users GROUP BY role_id'), 'total', 'role_id');
+$accounts = array_column(rows('SELECT role_id, COUNT(*) AS total FROM users WHERE user_id <> 1 GROUP BY role_id'), 'total', 'role_id');
 $groupNames = [
-    'Accounts & security' => ['users', 'audit', 'system', 'dashboard'],
+    'Accounts & security' => ['users', 'auth', 'audit', 'system', 'dashboard'],
     'Patients & appointments' => ['patients', 'portal', 'appointments'],
     'Clinical care' => ['consultations', 'lab', 'prescriptions'],
     'Billing & inventory' => ['billing', 'payments', 'medicines'],
@@ -102,7 +117,7 @@ render_header('Roles & permissions', '', ['sub' => 'Choose a role to review and 
     <div class="role-profile">
       <div>
         <h2 id="selected-role-title"><?= e($selected['role_name']) ?></h2>
-        <?php if ($selected['description']): ?><p><?= e($selected['description']) ?></p><?php endif; ?>
+        <?php if ($selected['description']): ?><p><?= e(role_description($selected)) ?></p><?php endif; ?>
       </div>
       <span class="role-grant-count"><strong><?= count($granted) ?></strong> saved permissions</span>
     </div>
@@ -113,10 +128,12 @@ render_header('Roles & permissions', '', ['sub' => 'Choose a role to review and 
           <div class="role-permissions">
             <?php foreach ($permissions as $permission):
                 $pid = (int) $permission['permission_id'];
+                $rule = fixed_role_grant($selected['role_name'], $permission['perm_key']);
                 $protected = $selected['role_name'] === 'System Administrator' && $permission['perm_key'] === 'users.manage'; ?>
               <label class="role-permission">
-                <input type="checkbox" name="perm[]" value="<?= $pid ?>"<?= checked(isset($granted[$pid]) || $protected) ?><?= $protected ? ' disabled aria-describedby="required-permission"' : '' ?>>
+                <input type="checkbox" name="perm[]" value="<?= $pid ?>"<?= checked($rule ?? (isset($granted[$pid]) || $protected)) ?><?= ($protected || $rule !== null) ? ' disabled' : '' ?>>
                 <span><?= e($permission['description']) ?></span>
+                <?php if ($rule !== null): ?><span class="role-required"><?= $rule ? 'Staff dashboard' : 'Unavailable for this role' ?></span><?php endif; ?>
                 <?php if ($protected): ?><span class="role-required" id="required-permission">Required to keep administrator access</span><?php endif; ?>
               </label>
               <?php if ($protected): ?><input type="hidden" name="perm[]" value="<?= $pid ?>"><?php endif; ?>

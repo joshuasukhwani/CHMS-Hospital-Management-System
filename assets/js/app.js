@@ -3,6 +3,22 @@
 (function () {
   'use strict';
 
+  const resend = document.querySelector('[data-resend-delay]');
+  if (resend && Number(resend.dataset.resendDelay) > 0) {
+    const readyAt = Date.now() + Number(resend.dataset.resendDelay) * 1000;
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((readyAt - Date.now()) / 1000));
+      resend.disabled = seconds > 0;
+      resend.textContent = seconds ? 'Resend in ' + seconds + 's' : 'Resend code';
+      if (seconds) setTimeout(tick, 1000);
+    };
+    tick();
+  }
+
+  document.querySelectorAll('select[name="sort"]').forEach((select) => {
+    select.addEventListener('change', () => select.form.requestSubmit());
+  });
+
   const meta = (n) => (document.querySelector('meta[name="' + n + '"]') || {}).content || '';
   const BASE = meta('base-url');
   const CSRF = meta('csrf-token');
@@ -66,6 +82,96 @@
       }
     });
   }
+
+  // ---------------- Command palette (Ctrl+K): jump to any page in the sidebar, or search patients ----------------
+  const cmdk = $('#cmdk'), cmdkBtn = $('#cmdkOpen');
+  if (cmdk && cmdkBtn) {
+    const input = $('#cmdkInput'), list = $('#cmdkList');
+    const searchIcon = $('svg', cmdkBtn).outerHTML;
+    const pages = $$('#sidebar .nav-link').map((a) => ({
+      label: a.textContent.trim(), group: (a.closest('.ws-group') || { getAttribute: () => '' }).getAttribute('aria-label') || '', href: a.href, icon: ($('svg', a) || { outerHTML: '' }).outerHTML,
+    }));
+    const patientUrl = cmdkBtn.dataset.patients;
+    let items = [], sel = 0;
+    const render = () => {
+      const raw = input.value.trim(), q = raw.toLowerCase();
+      items = pages.filter((p) => !q || (p.label + ' ' + p.group).toLowerCase().includes(q));
+      if (patientUrl && raw) items.push({ label: 'Find patient “' + raw + '”', group: 'Patients', href: patientUrl + '?q=' + encodeURIComponent(raw), icon: searchIcon });
+      sel = Math.max(0, Math.min(sel, items.length - 1));
+      list.innerHTML = items.length
+        ? items.map((it, i) => '<li role="option" id="cmdk-' + i + '" data-i="' + i + '" aria-selected="' + (i === sel) + '">' + it.icon + '<span>' + esc(it.label) + '</span><small>' + esc(it.group) + '</small></li>').join('')
+        : '<li class="cmdk-empty" role="option" aria-disabled="true">No matching pages</li>';
+      input.setAttribute('aria-activedescendant', items.length ? 'cmdk-' + sel : '');
+      const cur = $('#cmdk-' + sel); if (cur) cur.scrollIntoView({ block: 'nearest' });
+    };
+    const open = () => { if (cmdk.open) return; input.value = ''; sel = 0; render(); cmdk.showModal(); input.focus(); };
+    cmdkBtn.addEventListener('click', open);
+    document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); } });
+    input.addEventListener('input', () => { sel = 0; render(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % Math.max(items.length, 1); render(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel - 1 + items.length) % Math.max(items.length, 1); render(); }
+      else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); window.location = items[sel].href; }
+    });
+    list.addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (li) window.location = items[+li.dataset.i].href; });
+    cmdk.addEventListener('click', (e) => { if (e.target === cmdk) cmdk.close(); });
+  }
+
+  // ---------------- Flash messages as toasts: closable; success ones leave by themselves ----------------
+  $$('.ws-main > .flash-region .alert').forEach((al) => {
+    const dismiss = () => { al.classList.add('leaving'); setTimeout(() => { const reg = al.parentElement; al.remove(); if (reg && !reg.children.length) reg.remove(); }, 200); };
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'toast-x'; x.setAttribute('aria-label', 'Dismiss message'); x.textContent = '×';
+    x.addEventListener('click', dismiss);
+    al.append(x);
+    if (al.classList.contains('alert-success')) setTimeout(dismiss, 6000);
+  });
+
+  // ---------------- Account menu (top bar): close on outside click or Escape ----------------
+  const acct = $('.ws-account');
+  if (acct) {
+    document.addEventListener('click', (e) => { if (acct.open && !acct.contains(e.target)) acct.open = false; });
+    acct.addEventListener('keydown', (e) => { if (e.key === 'Escape' && acct.open) { acct.open = false; $('summary', acct).focus(); } });
+  }
+
+  // ---------------- Theme switch (sign-in pages). theme.js applies the saved choice before the first paint ----------------
+  const themeBtns = $$('[data-set-theme]');
+  const showTheme = () => themeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.setTheme === document.documentElement.getAttribute('data-theme'))));
+  themeBtns.forEach((b) => b.addEventListener('click', () => {
+    document.documentElement.setAttribute('data-theme', b.dataset.setTheme);
+    try { localStorage.setItem('chms-theme', b.dataset.setTheme); } catch (e) { /* storage blocked: theme lasts for this page only */ }
+    showTheme();
+  }));
+  showTheme();
+
+  // ---------------- Sign-in left side: spotlight follows the pointer (CSS drifts it when idle) ----------------
+  const aside = $('.login-aside');
+  if (aside && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    aside.addEventListener('pointermove', (e) => {
+      const r = aside.getBoundingClientRect();
+      aside.classList.add('tracking');
+      aside.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+      aside.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+    });
+    aside.addEventListener('pointerleave', () => { aside.classList.remove('tracking'); aside.style.removeProperty('--mx'); aside.style.removeProperty('--my'); });
+  }
+
+  // ---------------- Sign-in: password show/hide, Caps Lock hint ----------------
+  $$('.pw-toggle').forEach((b) => b.addEventListener('click', () => {
+    const input = b.previousElementSibling, show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    b.textContent = show ? 'Hide' : 'Show';
+    b.setAttribute('aria-pressed', String(show));
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    input.focus();
+  }));
+  $$('.caps-hint').forEach((hint) => {
+    const input = $('input', hint.parentElement);
+    const check = (e) => { if (e.getModifierState) hint.hidden = !e.getModifierState('CapsLock'); };
+    input.addEventListener('keydown', check);
+    input.addEventListener('keyup', check);
+    input.addEventListener('blur', () => { hint.hidden = true; });
+  });
 
   // ---------------- Session warning (follows the server's idle timer) ----------------
   const timer = $('#sessionTimer'), dlg = $('#sessionDialog');
@@ -328,11 +434,12 @@
         if (a.status === 'Scheduled' && a.appointment_date <= today) b.push('<button class="btn btn-sm btn-ghost" data-act="No-Show" data-id="' + a.appointment_id + '">No-show</button>');
         if (a.status === 'Scheduled' || a.status === 'Checked-In') b.push('<button class="btn btn-sm btn-ghost" data-act="cancel" data-id="' + a.appointment_id + '">Cancel</button>');
       }
-      if (a.consultation_id) b.push('<a class="btn btn-sm" href="' + BASE + '/consultations.php?action=view&id=' + a.consultation_id + '">Open visit</a>');
+      if (appEl.dataset.canVisits === '1' && a.consultation_id) b.push('<a class="btn btn-sm" href="' + BASE + '/consultations.php?action=view&id=' + a.consultation_id + '">Open visit</a>');
       return b.join(' ') || '<span class="muted small">—</span>';
     };
     const params = () => {
       const p = new URLSearchParams();
+      p.set('sort', $('#apptFilters select[name="sort"]').value);
       if (f.from.value) p.set('from', f.from.value);
       if (f.to.value) p.set('to', f.to.value < f.from.value ? f.from.value : f.to.value);
       if (f.doctor.value) p.set('doctor_id', f.doctor.value);
@@ -360,18 +467,18 @@
       try {
         const d = await api('GET', 'appointments?' + p.toString());
         lastRows = d.data;
-        countEl.textContent = d.total + ' appointment(s)' + (d.truncated ? ', first 200 shown — narrow the filters' : '');
+        countEl.textContent = d.total + (d.total === 1 ? ' appointment' : ' appointments') + (d.truncated ? ', first 200 shown — narrow the filters' : '');
         rowsEl.innerHTML = d.data.length ? d.data.map((a) =>
-          '<tr><td data-label="Date" class="nowrap">' + esc(fmtDate(a.appointment_date)) + '</td><td data-label="Time" class="time">' + esc(fmt12(a.appointment_time.slice(0, 5))) + '</td>' +
-          '<td data-label="Patient">' + (canPatients ? '<a href="' + BASE + '/patients.php?action=view&id=' + a.patient_id + '">' + esc(a.patient_name) + '</a>' : esc(a.patient_name)) + '<span class="sub">' + esc(a.patient_code) + '</span></td>' +
+          '<tr><td data-label="Patient ID">' + esc(a.patient_code) + '</td><td data-label="Date" class="nowrap">' + esc(fmtDate(a.appointment_date)) + '</td><td data-label="Time" class="time">' + esc(fmt12(a.appointment_time.slice(0, 5))) + '</td>' +
+          '<td data-label="Patient">' + (canPatients ? '<a href="' + BASE + '/patients.php?action=view&id=' + a.patient_id + '">' + esc(a.patient_name) + '</a>' : esc(a.patient_name)) + '</td>' +
           '<td data-label="Doctor">' + esc(a.doctor_name) + '</td><td data-label="Reason">' + esc(a.reason) + '</td>' +
           '<td data-label="Status"><span class="badge badge-' + (badgeCls[a.status] || 'gray') + '">' + esc(a.status) + '</span></td>' +
           '<td class="actions-cell">' + actionsFor(a) + '</td></tr>').join('')
-          : '<tr><td colspan="7" class="empty"><div class="empty"><strong>No appointments match these filters.</strong><p>Widen the date range or clear a filter.' + (canManage ? ' To add a visit, use Book appointment.' : '') + '</p></div></td></tr>';
+          : '<tr><td colspan="8" class="empty"><div class="empty"><strong>No appointments match these filters.</strong><p>Widen the date range or clear a filter.' + (canManage ? ' To add a visit, use Book appointment.' : '') + '</p></div></td></tr>';
         restoreScroll();
       } catch (e) {
         countEl.textContent = '';
-        rowsEl.innerHTML = '<tr><td colspan="7" class="empty"><div class="unavailable" role="alert"><strong>The list could not be loaded.</strong> ' + esc(e.message) + ' <button type="button" class="btn btn-sm" id="apRetry">Try again</button></div></td></tr>';
+        rowsEl.innerHTML = '<tr><td colspan="8" class="empty"><div class="unavailable" role="alert"><strong>The list could not be loaded.</strong> ' + esc(e.message) + ' <button type="button" class="btn btn-sm" id="apRetry">Try again</button></div></td></tr>';
         $('#apRetry').addEventListener('click', load);
       } finally { rowsEl.removeAttribute('aria-busy'); }
     };
@@ -492,4 +599,30 @@
     if (!confirm('Cancel your appointment on ' + b.dataset.when + '?')) return;
     try { await api('DELETE', 'appointments/' + b.dataset.id); window.location.reload(); } catch (e) { alert(e.message); }
   }));
+})();
+
+// Refresh only the nurse queue. Background reads do not extend the idle timeout.
+(() => {
+  let queue = document.getElementById('nurseQueue');
+  if (!queue) return;
+  let busy = false;
+  async function refreshQueue() {
+    if (busy || document.hidden || document.querySelector('dialog[open]')) return;
+    busy = true;
+    try {
+      const response = await fetch('dashboard.php?watch=1', {cache:'no-store', signal:AbortSignal.timeout(12000)});
+      if (!response.ok) throw Error();
+      const fresh = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('nurseQueue');
+      if (!fresh || fresh.dataset.account !== queue.dataset.account) return location.reload();
+      const focus = document.activeElement;
+      const link = queue.contains(focus) && focus.getAttribute('href');
+      queue.replaceWith(fresh);
+      queue = fresh;
+      if (link) Array.from(queue.querySelectorAll('a')).find(a => a.getAttribute('href') === link)?.focus({preventScroll:true});
+    } catch {
+      document.getElementById('queueTime').textContent = 'Queue may be outdated. Reconnecting…';
+    } finally { busy = false; }
+  }
+  setInterval(refreshQueue, 15000);
+  document.addEventListener('visibilitychange', refreshQueue);
 })();

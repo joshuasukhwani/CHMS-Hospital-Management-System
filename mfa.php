@@ -49,29 +49,29 @@ if (is_post()) {
 render_header('Two-factor authentication');
 $stepUp = ($_SESSION['mfa_reason'] ?? '') === 'stepup';
 ?>
-<div class="auth-card">
-  <div class="auth-brand"><svg class="brand-mark" aria-hidden="true" focusable="false"><use href="<?= e(url('assets/img/icons.svg#mark')) ?>"></use></svg><div><strong><?= e(config('app_name')) ?></strong><small><?= e($user['username']) ?></small></div></div>
-  <h1><?= $enrolling ? 'Set up two-factor authentication' : ($stepUp ? 'Confirm it is you' : 'Two-factor authentication') ?></h1>
-  <?php if ($stepUp): ?><div class="alert alert-info" role="status"><?= icon('shield') ?><div>Your role or permissions changed (now <strong><?= e($user['role_name']) ?></strong>). Enter a fresh code to continue with the new access.</div></div><?php endif; ?>
-  <?php if ($error): ?><div class="alert alert-error" role="alert" id="mfaError"><?= icon('alert') ?><div><?= e($error) ?></div></div><?php endif; ?>
-  <?php if ($enrolling): ?>
-    <p>Your role (<strong><?= e($user['role_name']) ?></strong>) requires a second sign-in step. Open <strong>Google Authenticator</strong>,
-       <strong>Microsoft Authenticator</strong> or <strong>Authy</strong>, and scan this QR code:</p>
-    <p class="text-center"><img src="<?= e(totp_qr_data_uri(totp_uri($secret, $user['username']))) ?>" width="220" height="220" alt="QR code for setting up two-factor authentication"></p>
-    <p class="small">Can't scan? Choose <em>Enter a setup key</em> and type it (it never contains 0 or 1, so O and I are letters):</p>
-    <div class="secret-box" data-setup-key><?= e(trim(chunk_split($secret, 4, ' '))) ?></div>
-    <p class="small muted">Account: <?= e($user['username']) ?> · Type: Time based · Issuer: <?= e(config('app_name')) ?></p>
-    <details class="small"><summary>otpauth link</summary><code class="wrap"><?= e(totp_uri($secret, $user['username'])) ?></code></details>
-  <?php else: ?>
-    <p>Enter the 6-digit code from your authenticator app.</p>
-  <?php endif; ?>
-  <form method="post" autocomplete="off">
-    <?= csrf_field() ?>
-    <label>6-digit code
-      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required autofocus<?= $error ? ' aria-describedby="mfaError" aria-invalid="true"' : '' ?>>
-    </label>
-    <button class="btn btn-primary btn-block" type="submit"><?= $enrolling ? 'Verify & enable' : 'Verify' ?></button>
-  </form>
-  <form method="post"><?= csrf_field() ?><button class="btn btn-ghost btn-block" name="cancel" value="1" type="submit">Cancel</button></form>
-</div>
+<?php auth_frame_open(); ?>
+    <h1><?= $enrolling ? 'Set up two-factor authentication' : ($stepUp ? 'Confirm it is you' : 'Two-factor authentication') ?></h1>
+    <p class="login-lead">Signing in as <strong><?= e($user['username']) ?></strong>.</p>
+    <?php if ($stepUp): ?><div class="alert alert-info" role="status"><?= icon('shield') ?><div>Your role or permissions changed (now <strong><?= e($user['role_name']) ?></strong>). Enter a fresh code to continue with the new access.</div></div><?php endif; ?>
+    <?php if ($error): ?><div class="alert alert-error" role="alert" id="mfaError"><?= icon('alert') ?><div><?= e($error) ?></div></div><?php endif; ?>
+    <?php if ($enrolling): ?>
+      <p>Your role (<strong><?= e($user['role_name']) ?></strong>) requires a second sign-in step. Open <strong>Google Authenticator</strong>,
+         <strong>Microsoft Authenticator</strong> or <strong>Authy</strong>, and scan this QR code:</p>
+      <p class="login-qr"><img src="<?= e(totp_qr_data_uri(totp_uri($secret, $user['username']))) ?>" width="200" height="200" alt="QR code for setting up two-factor authentication"></p>
+      <p class="small">Can't scan? Choose <em>Enter a setup key</em> and type it (it never contains 0 or 1, so O and I are letters):</p>
+      <div class="secret-box" data-setup-key><?= e(trim(chunk_split($secret, 4, ' '))) ?></div>
+      <p class="small muted">Account: <?= e($user['username']) ?> · Type: Time based · Issuer: <?= e(config('app_name')) ?></p>
+      <details class="small"><summary>otpauth link</summary><code class="wrap"><?= e(totp_uri($secret, $user['username'])) ?></code></details>
+    <?php else: ?>
+      <p>Enter the 6-digit code from your authenticator app.</p>
+    <?php endif; ?>
+    <form method="post" autocomplete="off">
+      <?= csrf_field() ?>
+      <label>6-digit code
+        <input class="login-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required autofocus<?= $error ? ' aria-describedby="mfaError" aria-invalid="true"' : '' ?>>
+      </label>
+      <button class="btn btn-primary btn-block btn-lg" type="submit"><?= $enrolling ? 'Verify & enable' : 'Verify' ?></button>
+    </form>
+    <form method="post"><?= csrf_field() ?><button class="btn btn-ghost btn-block" name="cancel" value="1" type="submit">Cancel and go back to sign in</button></form>
+<?php auth_frame_close(); ?>
 <?php render_footer();

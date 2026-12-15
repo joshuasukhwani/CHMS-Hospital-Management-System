@@ -269,7 +269,7 @@ function svg_hbars(array $rows, string $title, string $desc, string $unit = '', 
             $mx = round($x((float) $r['marker']), 1);
             $g .= '<line class="threshold" x1="' . $mx . '" x2="' . $mx . '" y1="' . ($y0 + 3) . '" y2="' . ($y0 + $rowH - 3) . '"/>';
         }
-        $g .= svg_text(max($x($v), isset($r['marker']) ? $x((float) $r['marker']) : 0) + 6, $y0 + $rowH / 2 + 4, ($peso ? money($v) : fmt_num($v)) . ($unit ? " $unit" : ''), 'start', 'val');
+        $g .= svg_text(max($x($v), isset($r['marker']) ? $x((float) $r['marker']) : 0) + 6, $y0 + $rowH / 2 + 4, ($peso ? money($v) : fmt_num($v)) . ($unit ? ' ' . ($v == 1 ? preg_replace('/s$/', '', $unit) : $unit) : ''), 'start', 'val');
         $g .= '<rect class="hit" x="0" y="' . $y0 . '" width="' . $W . '" height="' . $rowH . '"/></g>';
         $s .= !empty($r['href']) ? '<a href="' . e($r['href']) . '" aria-label="' . e($r['tip']) . '">' . $g . '</a>' : $g;
     }

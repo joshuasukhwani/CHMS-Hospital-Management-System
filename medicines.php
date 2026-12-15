@@ -96,7 +96,14 @@ $exp = get('expiring') === '1';
 if ($low) { $where[] = 'stock_qty <= reorder_level AND is_active = 1'; }
 if ($exp) { $where[] = 'expiry_date <= DATE_ADD(CURDATE(), INTERVAL 90 DAY)'; }
 if (get('q') !== '') { $where[] = '(generic_name LIKE ? OR brand_name LIKE ?)'; $params[] = '%' . get('q') . '%'; $params[] = '%' . get('q') . '%'; }
-$list = rows('SELECT * FROM medicines WHERE ' . implode(' AND ', $where) . ' ORDER BY generic_name, strength', $params);
+[$orderBy, $sortControl] = list_sort([
+    'name' => ['Medicine', ['generic_name', 'strength'], 'text'],
+    'price' => ['Price', 'unit_price', 'number'],
+    'stock' => ['Stock', 'stock_qty', 'number'],
+    'expiry' => ['Expiry', 'expiry_date', 'schedule'],
+    'form' => ['Form', 'dosage_form', 'text'],
+], 'medicine_id');
+$list = rows('SELECT * FROM medicines WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $orderBy, $params);
 render_header('Medicine inventory', '', ['sub' => 'Stock as of ' . date('M j, Y g:i A') . '. Amber rows are at or below their reorder level.',
     'actions' => can('medicines.manage') ? '<a class="btn btn-primary" href="' . e(url('medicines.php?action=new')) . '">' . icon('plus') . 'Add medicine</a>' : '']);
 ?>
@@ -106,6 +113,7 @@ render_header('Medicine inventory', '', ['sub' => 'Stock as of ' . date('M j, Y 
     <label>Medicine<input type="search" name="q" value="<?= e(get('q')) ?>" placeholder="Generic or brand name"></label>
     <label class="check"><input type="checkbox" name="low" value="1"<?= checked($low) ?>> At or below reorder level</label>
     <label class="check"><input type="checkbox" name="expiring" value="1"<?= checked($exp) ?>> Expiring within 90 days</label>
+    <?= $sortControl ?>
     <button class="btn" type="submit">Apply</button>
   </div>
 </form>

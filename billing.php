@@ -119,26 +119,33 @@ if (is_post()) {
 // ---------- GENERATE ----------
 if ($action === 'generate') {
     require_perm('billing.manage');
-    $unbilled = rows("SELECT c.consultation_id, c.consultation_date, c.patient_name, c.patient_code, c.doctor_name, a.status,
+    [$orderBy, $sortControl] = list_sort([
+    'date' => ['Visit', 'c.consultation_date', 'date'],
+    'code' => ['Patient ID', 'c.patient_code', 'number'],
+    'patient' => ['Patient', 'c.patient_name', 'text'],
+    'doctor' => ['Doctor', 'c.doctor_name', 'text'],
+    'status' => ['Status', 'CAST(a.status AS CHAR)', 'text'],
+], 'c.consultation_id', "a.status = 'Completed' DESC, c.consultation_date DESC", 'Completed first');
+$unbilled = rows("SELECT c.consultation_id, c.consultation_date, c.patient_name, c.patient_code, c.doctor_name, a.status,
                              (SELECT COUNT(*) FROM prescriptions rx WHERE rx.consultation_id = c.consultation_id AND rx.status = 'Pending') pending_rx
                       FROM v_consultation_details c JOIN appointments a ON a.appointment_id = c.appointment_id
-                      LEFT JOIN billing b ON b.consultation_id = c.consultation_id WHERE b.bill_id IS NULL ORDER BY a.status = 'Completed' DESC, c.consultation_date DESC LIMIT 50");
+                      LEFT JOIN billing b ON b.consultation_id = c.consultation_id WHERE b.bill_id IS NULL ORDER BY $orderBy LIMIT 50");
     render_header('Generate a bill', '', ['back' => ['Billing', 'billing.php'],
         'sub' => 'A bill includes the doctor\'s fee, requested lab tests and dispensed medicines of one completed visit.']);
     ?>
-    <section class="panel"><div class="card-head"><h2>Visits without a bill</h2></div>
-      <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Visit</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Status</th><th scope="col" class="text-right">Next step</th></tr></thead><tbody>
+    <section class="panel"><div class="card-head"><h2>Visits without a bill</h2><form method="get" class="inline-form"><input type="hidden" name="action" value="generate"><?= $sortControl ?><button class="btn" type="submit">Apply</button></form></div>
+      <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Patient ID</th><th scope="col">Visit</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Status</th><th scope="col" class="text-right">Next step</th></tr></thead><tbody>
       <?php foreach ($unbilled as $c): ?>
-        <tr><td data-label="Visit"><?= e(fmt_date($c['consultation_date'], 'M j, g:i A')) ?></td><td data-label="Patient"><?= e($c['patient_name']) ?><span class="sub"><?= e($c['patient_code']) ?></span></td><td data-label="Doctor"><?= e($c['doctor_name']) ?></td>
+        <tr><td data-label="Patient ID"><?= e($c['patient_code']) ?></td><td data-label="Visit"><?= e(fmt_date($c['consultation_date'], 'M j, g:i A')) ?></td><td data-label="Patient"><?= e($c['patient_name']) ?></td><td data-label="Doctor"><?= e($c['doctor_name']) ?></td>
           <td data-label="Status"><?= badge($c['status']) ?><?= $c['pending_rx'] ? '<span class="sub text-warn">' . (int) $c['pending_rx'] . ' prescription(s) not yet dispensed</span>' : '' ?></td>
           <td class="actions-cell"><?php if ($c['status'] === 'Completed'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="op" value="generate"><input type="hidden" name="consultation_id" value="<?= (int) $c['consultation_id'] ?>"><button class="btn btn-sm btn-primary" type="submit">Generate bill</button></form>
             <?php else: ?><span class="muted small">Waiting for the doctor</span><?php endif; ?></td></tr>
-      <?php endforeach; if (!$unbilled) echo empty_row(5, 'Every visit is billed.'); ?>
+      <?php endforeach; if (!$unbilled) echo empty_row(6, 'Every visit is billed.'); ?>
       </tbody></table></div>
     </section>
     <form method="post" class="panel js-validate" novalidate><?= csrf_field() ?><input type="hidden" name="op" value="manual">
       <h2>Walk-in or pharmacy-only bill</h2>
-      <div class="inline-form"><label>Patient code<input name="patient_code" placeholder="P-2026-00001" required maxlength="20"></label>
+      <div class="inline-form"><label>Patient ID<input name="patient_code" placeholder="P-2026-00001" required maxlength="20"></label>
       <button class="btn" type="submit">Create blank bill</button></div>
     </form>
     <?php render_footer();
@@ -257,7 +264,16 @@ else { $st = ''; }
 if (get('q') !== '') { $where[] = '(patient_name LIKE ? OR patient_code LIKE ? OR bill_id = ?)'; array_push($params, '%' . get('q') . '%', '%' . get('q') . '%', (int) ltrim(get('q'), '#')); }
 $w = implode(' AND ', $where);
 $pg = paginate((int) val("SELECT COUNT(*) FROM v_bill_summary WHERE $w", $params));
-$list = rows("SELECT * FROM v_bill_summary WHERE $w ORDER BY bill_date DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+[$orderBy, $sortControl] = list_sort([
+    'date' => ['Date', 'bill_date', 'date'],
+    'bill' => ['Bill ID', 'bill_id', 'number'],
+    'patient' => ['Patient', 'patient_name', 'text'],
+    'net' => ['Net', 'net_amount', 'number'],
+    'paid' => ['Paid', 'amount_paid', 'number'],
+    'balance' => ['Balance', 'balance', 'number'],
+    'status' => ['Status', 'CAST(status AS CHAR)', 'text'],
+], 'bill_id');
+$list = rows("SELECT * FROM v_bill_summary WHERE $w ORDER BY $orderBy LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
 render_header('Billing', '', ['sub' => 'Bills, balances and payments for each visit.',
     'actions' => can('billing.manage') ? '<a class="btn btn-primary" href="' . e(url('billing.php?action=generate')) . '">' . icon('plus') . 'Generate bill</a>' : '']);
 ?>
@@ -265,7 +281,8 @@ render_header('Billing', '', ['sub' => 'Bills, balances and payments for each vi
 <form method="get" class="toolbar" role="search" aria-label="Filter bills">
   <div class="filters">
     <label>Status<select name="status"><option value="">All</option><option value="open"<?= selected($st, 'open') ?>>Open balance</option><?= enum_options(['Unpaid', 'Partially Paid', 'Paid', 'Void'], $st) ?></select></label>
-    <label>Patient or bill #<input type="search" name="q" value="<?= e(get('q')) ?>"></label><button class="btn" type="submit">Apply</button>
+    <label>Patient or bill #<input type="search" name="q" value="<?= e(get('q')) ?>"></label><?= $sortControl ?>
+    <button class="btn" type="submit">Apply</button>
   </div>
 </form>
 </details>

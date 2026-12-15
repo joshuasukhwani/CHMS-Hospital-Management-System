@@ -1,0 +1,40 @@
+/* Loaded only for printing a single prescription. */
+html, body.ws { color-scheme: light; background: white; color: #142f30; }
+.ws .ws-nav, .ws .flash-region, .ws .visit-line, .ws .band-actions { display: none !important; }
+.ws .ws-shell, .ws .ws-col, .ws .ws-main, .ws .layout-main-side {
+  display:block; width:100%; margin:0; padding:0; min-height:0; overflow:visible;
+}
+.ws-main { font: 11pt/1.45 Arial,sans-serif; overflow-wrap:anywhere; }
+.ws .ws-main * { background:transparent; box-shadow:none; text-shadow:none; color:inherit; }
+.ws .rx-heading, .ws .rx-author, .ws .rx-end {
+  display:flex; align-items:center; justify-content:space-between; gap:5mm; break-inside:avoid;
+}
+.rx-heading { border-bottom:2pt solid #08685d; padding-bottom:6mm; break-after:avoid; }
+.rx-heading img { width:44%; height:auto; }
+.rx-heading div, .rx-author div:last-child { text-align:right; }
+.ws .rx-heading strong { display:block; font: bold 21pt Georgia,serif; color:#064f47; }
+.rx-heading span { display:block; font-weight:bold; margin-top:2mm; }
+.ws .rx-author { padding:5mm 0; border-bottom:1px solid #aac4be; font-size:9pt; color:#425958; break-after:avoid; }
+.ws .rx-author strong { display:block; font-size:11pt; color:#142f30; }
+.ws .band, .ws .panel { display:block; padding:0; border:0; margin:6mm 0; border-radius:0; }
+.ws .band-name { font-size:16pt; margin:0; text-transform:none; }
+.ws .band-facts { display:flex; flex-wrap:wrap; gap:2mm 5mm; margin:1mm 0; font-size:10pt; }
+.ws .band .allergy { padding:2mm 3mm; margin:4mm 0; border:0; border-left:2pt solid #ad7a26; border-radius:0; font-size:10pt; }
+.ws .panel { break-inside:auto; }
+.ws .panel .card-head { padding:0; margin:0 0 2mm; border:none; break-after:avoid; }
+.ws .card-head h2 { font: bold 15pt Georgia,serif; color:#064f47; }
+.ws .table-wrap { overflow:visible; margin:0; border:0; }
+.ws .table { display:table; width:100%; table-layout:fixed; border-collapse:collapse; }
+.ws .table thead { display:table-header-group; position:static; clip:auto; width:auto; height:auto; overflow:visible; }
+.ws .table tbody { display:table-row-group; }
+.ws .table tr { display:table-row; break-inside:avoid; }
+.ws .table :is(th,td) { display:table-cell; width:auto; padding:3mm 1mm; font-size:10.5pt; border-bottom:1px solid #b0c5c2; vertical-align:top; white-space:normal; }
+.ws .table th { font-size:9pt; border-block:1pt solid #41847b; }
+.ws .table th:first-child { width:34%; }
+.ws .table th:nth-child(2) { width:21%; }
+.ws .table th:nth-child(3) { width:25%; }
+.ws .table td::before { content:none; }
+.ws .table .num { text-align:right !important; }
+.ws .table .sub { display:block; font-size:9pt; color:#425958; }
+.ws .panel p { white-space:pre-line; }
+.ws .rx-end { border-top:1pt solid #08685d; padding-top:3mm; margin-top:12mm; font-size:9pt; color:#425958; break-before:avoid; }

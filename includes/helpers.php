@@ -132,9 +132,9 @@ function paginate(int $total, int $perPage = 15): array
 function pager(array $p): string
 {
     if ($p['pages'] <= 1) {
-        return '<div class="pager"><span class="muted">' . $p['total'] . ' record(s)</span></div>';
+        return '<div class="pager"><span class="muted">' . $p['total'] . ($p['total'] === 1 ? ' record' : ' records') . '</span></div>';
     }
-    $html = '<div class="pager"><span class="muted">' . $p['total'] . ' record(s)</span><div>';
+    $html = '<div class="pager"><span class="muted">' . $p['total'] . ($p['total'] === 1 ? ' record' : ' records') . '</span><div>';
     if ($p['page'] > 1) {
         $html .= '<a class="btn btn-sm" href="' . e(qs(['page' => $p['page'] - 1])) . '">‹ Prev</a>';
     }
@@ -303,6 +303,44 @@ class Validator
     {
         return (string) reset($this->errors);
     }
+}
+
+
+// Only fixed column expressions from the page can enter ORDER BY.
+function list_sort(array $fields, string $tie, string $default = '', string $label = ''): array
+{
+    $choices = $default === '' ? [] : ['default' => [$label, $default]];
+    foreach ($fields as $key => [$title, $column, $kind]) {
+        $directions = match ($kind) {
+            'schedule' => ['asc' => 'earliest first', 'desc' => 'latest first'],
+            'date' => ['desc' => 'newest first', 'asc' => 'oldest first'],
+            'number' => ['asc' => 'low to high', 'desc' => 'high to low'],
+            'age' => ['asc' => 'youngest first', 'desc' => 'oldest first'],
+            default => ['asc' => 'A–Z', 'desc' => 'Z–A'],
+        };
+        foreach ($directions as $dir => $description) {
+            $order = implode(', ', array_map(fn($col) => $col . ' ' . strtoupper($dir), (array) $column));
+            $choices[$key . '_' . $dir] = [$title . ' · ' . $description, $order];
+        }
+    }
+    $key = get('sort');
+    if (!is_string($key) || !isset($choices[$key])) $key = array_key_first($choices);
+    $html = '<label class="list-select"><span class="sr-only">Sort by</span><select name="sort" data-list-sort>';
+    foreach ($choices as $value => [$text]) {
+        $html .= '<option value="' . e($value) . '"' . selected($value, $key) . '>Sort: ' . e($text) . '</option>';
+    }
+    return [$choices[$key][1] . ', ' . $tie, $html . '</select></label>'];
+}
+
+function appointment_sort(): array
+{
+    return list_sort([
+        'date' => ['Date', ['appointment_date', 'appointment_time'], 'schedule'],
+        'code' => ['Patient ID', 'patient_code', 'number'],
+        'patient' => ['Patient', 'patient_name', 'text'],
+        'doctor' => ['Doctor', 'doctor_name', 'text'],
+        'status' => ['Status', 'CAST(status AS CHAR)', 'text'],
+    ], 'appointment_id');
 }
 
 /** Render field error under an input */

@@ -29,6 +29,9 @@ function assert_can_write(array $appt, bool $isDoctor, array $user): void
 /** Why this visit cannot be written by this user now, or null when it can. */
 function visit_closed_reason(array $appt, bool $isDoctor): ?string
 {
+    if ($appt['status'] === 'Scheduled') {
+        return 'The front desk must check this patient in before the visit can start.';
+    }
     if (in_array($appt['status'], ['Cancelled', 'No-Show'], true)) {
         return "This visit is {$appt['status']} and closed. Book a new appointment instead.";
     }
@@ -99,11 +102,7 @@ if (is_post()) {
                     if (post('findings') !== '') {
                         q("UPDATE appointments SET status = 'Completed' WHERE appointment_id = ?", [$apptId]);
                         $completed = $a['status'] !== 'Completed';
-                    } elseif ($a['status'] === 'Scheduled') {
-                        q("UPDATE appointments SET status = 'Checked-In' WHERE appointment_id = ?", [$apptId]);
                     }
-                } elseif ($a['status'] === 'Scheduled') {
-                    q("UPDATE appointments SET status = 'Checked-In' WHERE appointment_id = ?", [$apptId]);
                 }
                 return [$cid, !$a['consultation_id'], $completed];
             });
@@ -114,7 +113,7 @@ if (is_post()) {
             redirect('consultations.php?action=view&id=' . $cid);
         } catch (WorkflowError $e) {
             flash('error', $e->getMessage());
-            redirect('appointments.php');
+            redirect('dashboard.php');
         }
     }
 }
@@ -216,12 +215,12 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
     $appt = row('SELECT * FROM v_appointment_details WHERE appointment_id = ?', [$apptId]);
     if (!$appt) {
         flash('error', 'Appointment not found.');
-        redirect('appointments.php');
+        redirect('dashboard.php');
     }
     assert_can_write($appt, $isDoctor, $user);
     if ($why = visit_closed_reason($appt, $isDoctor)) {
         flash('error', $why);
-        redirect($id ? 'consultations.php?action=view&id=' . $id : 'appointments.php');
+        redirect($id ? 'consultations.php?action=view&id=' . $id : 'dashboard.php');
     }
     $diagList = rows("SELECT diagnosis_id, CONCAT(icd_code, ' — ', description) AS label FROM diagnoses ORDER BY icd_code");
     $selDx = $id ? array_column(rows("SELECT diagnosis_id FROM consultation_diagnoses WHERE consultation_id = ? ORDER BY diagnosis_type = 'Primary' DESC", [$id]), 'diagnosis_id') : [];
@@ -283,28 +282,35 @@ if ($from) { $where[] = 'DATE(consultation_date) >= ?'; $params[] = $from; }
 if ($to) { $where[] = 'DATE(consultation_date) <= ?'; $params[] = $to; }
 if (get('q') !== '') { $where[] = '(patient_name LIKE ? OR patient_code LIKE ?)'; $params[] = '%' . get('q') . '%'; $params[] = '%' . get('q') . '%'; }
 $w = implode(' AND ', $where);
+[$orderBy, $sortControl] = list_sort([
+    'date' => ['Visit', 'consultation_date', 'date'],
+    'code' => ['Patient ID', 'patient_code', 'number'],
+    'patient' => ['Patient', 'patient_name', 'text'],
+    'doctor' => ['Doctor', 'doctor_name', 'text'],
+], 'consultation_id');
 $pg = paginate((int) val("SELECT COUNT(*) FROM v_consultation_details WHERE $w", $params));
-$list = rows("SELECT * FROM v_consultation_details WHERE $w ORDER BY consultation_date DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
-render_header('Consultations', '', ['sub' => 'Start a new consultation from the queue on your dashboard or from Appointments.']);
+$list = rows("SELECT * FROM v_consultation_details WHERE $w ORDER BY $orderBy LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+render_header('Consultations', '', ['sub' => 'Open a checked-in patient from your dashboard to start a visit.']);
 ?>
 <?= filter_panel(['from' => $from ? 'From ' . fmt_date($from) : '', 'to' => $to ? 'To ' . fmt_date($to) : '', 'q' => get('q') !== '' ? '“' . get('q') . '”' : '']) ?>
 <form method="get" class="toolbar" role="search" aria-label="Filter consultations">
   <div class="filters">
     <?php if ($isDoctor): ?><label>Show<select name="scope"><option value="mine"<?= selected(get('scope', 'mine'), 'mine') ?>>My patients</option><option value="all"<?= selected(get('scope'), 'all') ?>>All doctors</option></select></label><?php endif; ?>
     <label>From<input type="date" name="from" value="<?= e($from) ?>"></label><label>To<input type="date" name="to" value="<?= e($to) ?>"></label>
-    <label>Patient<input type="search" name="q" value="<?= e(get('q')) ?>" placeholder="Name or code"></label>
+    <label>Patient<input type="search" name="q" value="<?= e(get('q')) ?>" placeholder="Patient name or ID"></label>
+    <?= $sortControl ?>
     <button class="btn" type="submit">Apply</button>
   </div>
 </form>
 </details>
 <?= filter_chips(['from' => $from ? 'From ' . fmt_date($from) : '', 'to' => $to ? 'To ' . fmt_date($to) : '', 'q' => get('q') !== '' ? '“' . get('q') . '”' : ''], 'consultations.php') ?>
 <section class="panel">
-  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Date</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Complaint</th><th scope="col">BP</th><th scope="col">Temp</th><th scope="col" class="text-right">Record</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Patient ID</th><th scope="col">Date</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Complaint</th><th scope="col">BP</th><th scope="col">Temp</th><th scope="col" class="text-right">Record</th></tr></thead><tbody>
   <?php foreach ($list as $c): ?>
-    <tr><td data-label="Date" class="nowrap"><?= e(fmt_date($c['consultation_date'], 'M d, Y g:i A')) ?></td><td data-label="Patient"><?= e($c['patient_name']) ?><span class="sub"><?= e($c['patient_code']) ?></span></td><td data-label="Doctor"><?= e($c['doctor_name']) ?></td>
+    <tr><td data-label="Patient ID"><?= e($c['patient_code']) ?></td><td data-label="Date" class="nowrap"><?= e(fmt_date($c['consultation_date'], 'M d, Y g:i A')) ?></td><td data-label="Patient"><?= e($c['patient_name']) ?></td><td data-label="Doctor"><?= e($c['doctor_name']) ?></td>
       <td data-label="Complaint"><?= e($c['chief_complaint']) ?></td><td data-label="BP"><?= e($c['blood_pressure'] ?: '—') ?></td><td data-label="Temp"><?= $c['temperature_c'] ? e($c['temperature_c']) . ' °C' : '—' ?></td>
       <td class="actions-cell"><a class="btn btn-sm" href="<?= e(url('consultations.php?action=view&id=' . $c['consultation_id'])) ?>">Open visit</a></td></tr>
-  <?php endforeach; if (!$list) echo empty_row(7, 'No consultations match these filters.', 'Clear a filter or widen the dates.'); ?>
+  <?php endforeach; if (!$list) echo empty_row(8, 'No consultations match these filters.', 'Clear a filter or widen the dates.'); ?>
   </tbody></table></div>
   <?= pager($pg) ?>
 </section>

@@ -136,6 +136,7 @@ require APP_ROOT . '/includes/security.php';
 require APP_ROOT . '/includes/audit.php';
 require APP_ROOT . '/includes/totp.php';
 require APP_ROOT . '/includes/auth.php';
+require APP_ROOT . '/includes/gmail.php';
 require APP_ROOT . '/includes/layout.php';
 require APP_ROOT . '/includes/workflow.php';
 require APP_ROOT . '/includes/charts.php';

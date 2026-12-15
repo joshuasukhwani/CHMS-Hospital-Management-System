@@ -8,6 +8,11 @@ require_perm('users.manage');
 
 $action = get('action', 'list');
 $id = int_param('id');
+// The installation creates its primary administrator with immutable user_id 1.
+if ($id === 1) {
+    deny('This account is managed through My Account.');
+}
+$senderReady = gmail_sender() !== null;
 $errors = [];
 $roles = rows('SELECT role_id, role_name FROM roles ORDER BY role_id');
 $patientRole = (int) val("SELECT role_id FROM roles WHERE role_name = 'Patient'");
@@ -19,15 +24,23 @@ if (is_post()) {
     if ($op === 'save') {
         $v = new Validator($_POST);
         $v->required('email')->email('email')->max('email', 120)->required('role_id', 'Role')->integer('role_id', 1);
-        if (!$id) {
-            $v->required('username')->regex('username', '/^[a-z0-9._-]{3,40}$/', 'Username: 3-40 chars, lowercase letters, numbers, dot, dash, underscore.');
+        $v->required('username')->regex('username', '/^[a-z0-9._-]{3,40}$/', 'Username: 3-40 chars, lowercase letters, numbers, dot, dash, underscore.');
+        if (empty($v->errors['username']) && (int) val('SELECT COUNT(*) FROM users WHERE username = ? AND user_id <> ?', [post('username'), $id ?: 0])) {
+            $v->errors['username'] = 'That username is already taken. Choose another.';
+        }
+        $gmail = post('gmail_otp') === '1' ? 1 : 0;
+        $previous = $id ? row('SELECT email,gmail_otp_enabled FROM users WHERE user_id=?', [$id]) : null;
+        if ($id && !$previous) deny('Account unavailable.');
+        if ($gmail && (!$previous || !$previous['gmail_otp_enabled'] || $previous['email'] !== post('email'))) {
+            if (!$senderReady) $v->errors['gmail_otp'] = 'Configure the Gmail sender before enabling this option.';
+            elseif (!gmail_destination((string) post('email'))) $v->errors['email'] = 'Use a real inbox for Gmail OTP.';
         }
         $roleId = (int) post('role_id');
         $employeeId = null;
         $patientId = null;
         if ($roleId === $patientRole) {
             $patientId = (int) val('SELECT patient_id FROM patients WHERE patient_code = ?', [post('patient_code')]) ?: null;
-            if (!$patientId) { $v->errors['patient_code'] = 'Patient accounts must be linked to an existing patient code.'; }
+            if (!$patientId) { $v->errors['patient_code'] = 'Patient accounts must be linked to an existing patient ID.'; }
         } else {
             $employeeId = int_param('employee_id') ?: null;
             if (!$employeeId) { $v->errors['employee_id'] = 'Staff accounts must be linked to an employee.'; }
@@ -38,22 +51,32 @@ if (is_post()) {
         if (!$v->fails()) {
             try {
                 if ($id) {
-                    $old = row('SELECT u.role_id, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id WHERE user_id = ?', [$id]);
-                    q('UPDATE users SET email=?, role_id=?, employee_id=?, patient_id=? WHERE user_id=?', [post('email'), $roleId, $employeeId, $patientId, $id]);
+                    $old = row('SELECT u.username, u.role_id, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id WHERE user_id = ?', [$id]);
+                    q('UPDATE users SET username=?, email=?, role_id=?, employee_id=?, patient_id=?, gmail_otp_enabled=?, gmail_otp_digest=NULL WHERE user_id=? AND user_id<>1', [post('username'), post('email'), $roleId, $employeeId, $patientId, $gmail, $id]);
                     audit_log('UPDATE', 'users', $id, 'Account updated');
+                    if ((int) $previous['gmail_otp_enabled'] !== $gmail) {
+                        audit_log('GMAIL_POLICY', 'users', $id, $gmail ? 'Gmail OTP enabled' : 'Gmail OTP disabled');
+                    }
+                    $renamed = $old['username'] !== post('username');
+                    if ($renamed) {
+                        // earlier audit entries keep the old name: the log records who acted under which name at the time
+                        audit_log('USERNAME_CHANGED', 'users', $id, 'Username changed from ' . $old['username'] . ' to ' . post('username'));
+                        if ($id === uid()) { $_SESSION['username'] = post('username'); }
+                    }
                     if ((int) $old['role_id'] !== $roleId) {
                         audit_log('ROLE_CHANGE', 'users', $id, 'Role changed from ' . $old['role_name'] . ' to ' . val('SELECT role_name FROM roles WHERE role_id = ?', [$roleId]));
                     }
-                    flash('success', 'Account updated.');
+                    flash('success', $renamed ? 'Account updated. This person now signs in as ' . post('username') . '.' : 'Account updated.');
                 } else {
                     $temp = generate_temp_password();
-                    $newId = in_tx(function () use ($temp, $roleId, $employeeId, $patientId) {   // account and its first history row together
-                        q('INSERT INTO users (username, email, password_hash, role_id, employee_id, patient_id, must_change_password) VALUES (?,?,?,?,?,?,1)',
-                            [post('username'), post('email'), hash_password($temp), $roleId, $employeeId, $patientId]);
+                    $newId = in_tx(function () use ($temp, $roleId, $employeeId, $patientId, $gmail) {   // account and its first history row together
+                        q('INSERT INTO users (username, email, password_hash, role_id, employee_id, patient_id, must_change_password, gmail_otp_enabled) VALUES (?,?,?,?,?,?,1,?)',
+                            [post('username'), post('email'), hash_password($temp), $roleId, $employeeId, $patientId, $gmail]);
                         $newId = (int) db()->lastInsertId();
                         q('INSERT INTO password_history (user_id, password_hash) SELECT user_id, password_hash FROM users WHERE user_id = ?', [$newId]);
                         return $newId;
                     });
+                    if ($gmail) audit_log('GMAIL_POLICY', 'users', $newId, 'Gmail OTP enabled');
                     audit_log('ACCOUNT_CREATED', 'users', $newId, 'Account ' . post('username') . ' created with role ' . val('SELECT role_name FROM roles WHERE role_id = ?', [$roleId]));
                     $_SESSION['temp_password'] = ['user' => post('username'), 'pw' => $temp];
                 }
@@ -109,13 +132,16 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
                   LEFT JOIN users u ON u.employee_id = e.employee_id WHERE e.status <> 'Terminated' AND (u.user_id IS NULL OR u.user_id = ?) ORDER BY e.last_name", [$id]);
     $formRoles = rows("SELECT r.role_id, r.role_name, r.description,
                         EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.permission_id = rp.permission_id
-                               WHERE rp.role_id = r.role_id AND p.perm_key = 'users.manage') AS manages_accounts
+                               WHERE rp.role_id = r.role_id AND p.perm_key = 'users.manage') AS manages_accounts,
+                        EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.permission_id = rp.permission_id
+                               WHERE rp.role_id = r.role_id AND p.perm_key = 'auth.mfa') AS requires_mfa
                        FROM roles r ORDER BY r.role_id");
+    foreach ($formRoles as $i => $r) $formRoles[$i]['description'] = role_description($r);
     $roleMfa = [];
     foreach ($formRoles as $role) {
         $roleMfa[$role['role_id']] = mfa_required_for(
             ['role_name' => $role['role_name'], 'mfa_enabled' => $u['mfa_enabled'] ?? false],
-            $role['manages_accounts'] ? ['users.manage'] : []
+            array_keys(array_filter(['users.manage' => $role['manages_accounts'], 'auth.mfa' => $role['requires_mfa']]))
         );
     }
     $selectedRoleId = (int) old('role_id', $u['role_id'] ?? 0);
@@ -132,9 +158,9 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
         <section class="account-form-section" aria-labelledby="account-sign-in">
           <h2 id="account-sign-in"><?= icon('badge') ?> Sign-in details</h2>
           <div class="account-fields">
-            <label>Username<?= $id ? '' : ' *' ?>
-              <input name="username" <?= $id ? 'disabled' : 'required' ?> autocomplete="off" maxlength="40" pattern="[a-z0-9._\-]{3,40}" value="<?= e(old('username', $u['username'] ?? '')) ?>" aria-describedby="account-username-hint">
-              <span class="hint" id="account-username-hint"><?= $id ? 'Username is fixed after creation.' : '3–40 lowercase letters, numbers, periods, hyphens or underscores.' ?></span>
+            <label>Username *
+              <input name="username" required autocomplete="off" maxlength="40" pattern="[a-z0-9._\-]{3,40}" value="<?= e(old('username', $u['username'] ?? '')) ?>" aria-describedby="account-username-hint">
+              <span class="hint" id="account-username-hint"><?= $id ? 'Changing it changes how this person signs in. Tell them the new username. 3–40 lowercase letters, numbers, periods, hyphens or underscores.' : '3–40 lowercase letters, numbers, periods, hyphens or underscores.' ?></span>
               <?= field_error($errors, 'username') ?>
             </label>
             <label>Email address *
@@ -142,6 +168,9 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
               <?= field_error($errors, 'email') ?>
             </label>
           </div>
+          <label class="check"><input type="checkbox" name="gmail_otp" value="1"<?= checked(is_post() ? post('gmail_otp') === '1' : !empty($u['gmail_otp_enabled'])) ?> aria-describedby="gmailHelp"> Require Gmail OTP at sign-in</label>
+          <p id="gmailHelp" class="hint"><?= $senderReady ? 'A code goes to this email address after any required authenticator check.' : 'Gmail sender setup is required before enabling email codes.' ?></p>
+          <?= field_error($errors, 'gmail_otp') ?>
         </section>
         <section class="account-form-section" aria-labelledby="account-role-record">
           <h2 id="account-role-record"><?= icon('shield') ?> Role and clinic record</h2>
@@ -155,13 +184,13 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
               </select>
               <?= field_error($errors, 'role_id') ?>
             </label>
-            <p class="account-record-prompt" id="account-record-prompt" hidden>Staff accounts use an employee record. Patient accounts use a patient code.</p>
+            <p class="account-record-prompt" id="account-record-prompt" hidden>Staff accounts use an employee record. Patient accounts use a patient ID.</p>
             <label class="js-staff">Linked employee *
               <select name="employee_id" aria-describedby="account-employee-hint"><?= options($emps, 'employee_id', 'label', old('employee_id', $u['employee_id'] ?? ''), 'Choose an employee') ?></select>
               <span class="hint" id="account-employee-hint"><?= $emps ? 'Connect this sign-in to the person’s existing employee record.' : 'No eligible employees are available. The employee needs a record that is available to link.' ?></span>
               <?= field_error($errors, 'employee_id') ?>
             </label>
-            <label class="js-patient">Linked patient code *
+            <label class="js-patient">Linked patient ID *
               <input name="patient_code" maxlength="20" placeholder="P-2026-00001" value="<?= e(old('patient_code', $u['patient_code'] ?? '')) ?>" aria-describedby="account-patient-hint">
               <span class="hint" id="account-patient-hint">Enter the code from the patient’s existing clinic record.</span>
               <?= field_error($errors, 'patient_code') ?>
@@ -175,7 +204,7 @@ if ($action === 'new' || ($action === 'edit' && $id)) {
           <div aria-live="polite" aria-atomic="true">
             <strong id="account-role-name"><?= e($selectedRole['role_name'] ?? 'Role permissions') ?></strong>
             <p id="account-role-description"><?= e($selectedRole['description'] ?? $rolePrompt) ?></p>
-            <p class="account-role-mfa" id="account-role-mfa"<?= empty($roleMfa[$selectedRoleId]) ? ' hidden' : '' ?>><?= icon('check') ?> Two-factor sign-in required</p>
+            <p class="account-role-mfa" id="account-role-mfa"<?= empty($roleMfa[$selectedRoleId]) ? ' hidden' : '' ?>><?= icon('check') ?> Authenticator required</p>
           </div>
         </div>
         <div class="account-form-note">
@@ -207,7 +236,7 @@ $roleFilter = int_param('role_id');
 $roleFilter = isset($roleNames[$roleFilter]) ? $roleFilter : 0;
 $status = get('status', 'all');
 $status = is_string($status) && isset($filters[$status]) ? $status : 'all';
-$conditions = ['1=1'];
+$conditions = ['user_id <> 1'];
 $params = [];
 if ($search !== '') {
     $conditions[] = '(username LIKE ? OR email LIKE ? OR full_name LIKE ? OR role_name LIKE ?)';
@@ -221,9 +250,15 @@ $where = implode(' AND ', $conditions);
 $counts = row("SELECT COUNT(*) AS `all`, SUM(is_active = 1) AS active,
     SUM(locked_until > NOW()) AS locked, SUM(is_active = 0) AS inactive
     FROM v_user_accounts WHERE $where", $params);
-$list = rows("SELECT *, (locked_until > NOW()) AS is_locked FROM v_user_accounts
-    WHERE $where AND {$filters[$status][1]} ORDER BY role_name, username", $params);
+[$orderBy, $sortControl] = list_sort([
+    'role' => ['Role', 'role_name', 'text'],
+    'account' => ['Username', 'username', 'text'],
+    'login' => ['Last sign-in', 'last_login_at', 'date'],
+], 'username');
+$list = rows("SELECT *, (SELECT g.gmail_otp_enabled FROM users g WHERE g.user_id=v_user_accounts.user_id) AS gmail_otp_enabled, (locked_until > NOW()) AS is_locked FROM v_user_accounts
+    WHERE $where AND {$filters[$status][1]} ORDER BY $orderBy", $params);
 $filterParams = array_filter(['q' => $search, 'role_id' => $roleFilter], static fn($v) => $v !== '' && $v !== 0);
+if (is_string(get('sort')) && get('sort') !== '') $filterParams['sort'] = get('sort');
 $temp = $_SESSION['temp_password'] ?? null;
 unset($_SESSION['temp_password']);
 render_header('User accounts', '', ['sub' => 'Manage sign-in access for clinic staff and patients.', 'actions' => '<a class="btn btn-primary" href="' . e(url('users.php?action=new')) . '">' . icon('plus') . 'Create account</a>']);
@@ -238,6 +273,7 @@ render_header('User accounts', '', ['sub' => 'Manage sign-in access for clinic s
   </section>
 <?php endif; ?>
 <section class="panel users-directory" aria-label="Account directory">
+  <div class="list-bar">
   <nav class="users-status" aria-label="Account status">
     <?php foreach ($filters as $key => [$label]):
         $query = http_build_query($filterParams + ($key === 'all' ? [] : ['status' => $key])); ?>
@@ -253,9 +289,11 @@ render_header('User accounts', '', ['sub' => 'Manage sign-in access for clinic s
       <span class="users-search"><?= icon('search') ?><input type="search" name="q" value="<?= e($search) ?>" placeholder="Name, username or email"></span>
     </label>
     <label><span>Role</span><select name="role_id"><?= options($roles, 'role_id', 'role_name', $roleFilter, 'All roles') ?></select></label>
+    <?= $sortControl ?>
     <button class="btn" type="submit">Search</button>
-    <?php if ($filterParams || $status !== 'all'): ?><a class="users-clear" href="<?= e(url('users.php')) ?>">Clear filters</a><?php endif; ?>
+    <?php if ($filterParams || $status !== 'all'): ?><a class="users-clear list-clear" href="<?= e(url('users.php')) ?>">Clear</a><?php endif; ?>
   </form>
+  </div>
   <?php if (!$list): ?>
     <?= empty_state('No accounts found', 'Try a different search or change the account filters.') ?>
   <?php else: ?>
@@ -289,7 +327,8 @@ render_header('User accounts', '', ['sub' => 'Manage sign-in access for clinic s
       <td data-label="Role"><span class="users-role"><?= e($u['role_name']) ?></span></td>
       <td data-label="Access">
         <span class="users-badges"><?= badge($u['is_active'] ? 'Active' : 'Inactive') ?> <?= $locked ? badge('Locked') : '' ?></span>
-        <span class="users-two-factor<?= $u['mfa_enabled'] ? ' is-enrolled' : '' ?>"><?= $u['mfa_enabled'] ? icon('shield') . 'Two-factor on' : 'Two-factor off' ?></span>
+        <span class="users-two-factor<?= $u['mfa_enabled'] ? ' is-enrolled' : '' ?>"><?= $u['mfa_enabled'] ? icon('shield') . 'Authenticator on' : 'Authenticator not enrolled' ?></span>
+        <?php if ($u['gmail_otp_enabled']): ?><span class="users-two-factor is-enrolled"><?= icon('shield') ?>Gmail OTP required</span><?php endif; ?>
       </td>
       <td data-label="Last sign-in">
         <?php if ($u['last_login_at']): ?>
@@ -314,6 +353,7 @@ render_header('User accounts', '', ['sub' => 'Manage sign-in access for clinic s
     </tr>
   <?php endforeach; ?>
   </tbody></table></div>
+  <div class="list-foot"><div class="pager"><span class="muted"><?= count($list) ?> <?= count($list) === 1 ? 'account' : 'accounts' ?></span></div></div>
   <?php endif; ?>
 </section>
 <?php render_footer();

@@ -32,6 +32,12 @@ $due = array_sum(array_column(array_filter($bills, fn($b) => in_array($b['status
 
 render_header('My health records', '', ['head' => false]);
 ?>
+<h1>My health dashboard</h1>
+<div class="role-stats">
+  <a href="#appts">Upcoming visits<strong><?= count($upcoming) ?></strong></a>
+  <a href="#labs">Lab results ready<strong><?= count(array_filter($labs, fn($lab) => $lab['status'] === 'Completed')) ?></strong></a>
+  <a href="#bills">Amount due<strong><?= e(money($due)) ?></strong></a>
+</div>
 <?= patient_band($p, '', $upcoming
     ? '<strong>Next appointment:</strong> ' . e(fmt_date($upcoming[0]['appointment_date'], 'l, M j') . ' at ' . fmt_time($upcoming[0]['appointment_time'])) . ' with ' . e($upcoming[0]['doctor_name']) . ' ' . badge($upcoming[0]['status'])
     : '<span>You have no upcoming appointment.</span> <a class="btn btn-sm btn-primary" href="#book">Book one</a>') ?>

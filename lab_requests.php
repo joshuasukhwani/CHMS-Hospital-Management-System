@@ -125,25 +125,34 @@ if (get('q') !== '') { $where[] = '(c.patient_name LIKE ? OR c.patient_code LIKE
 $w = implode(' AND ', $where);
 $base = "FROM lab_requests lr JOIN lab_tests t ON t.lab_test_id = lr.lab_test_id JOIN v_consultation_details c ON c.consultation_id = lr.consultation_id WHERE $w";
 $pg = paginate((int) val("SELECT COUNT(*) $base", $params));
-$list = rows("SELECT lr.*, t.test_name, c.patient_name, c.patient_code, c.doctor_name $base ORDER BY lr.priority = 'Urgent' DESC, lr.requested_at DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
-render_header('Laboratory', '', ['sub' => 'Urgent requests are listed first.']);
+[$orderBy, $sortControl] = list_sort([
+    'date' => ['Requested', 'lr.requested_at', 'date'],
+    'code' => ['Patient ID', 'c.patient_code', 'number'],
+    'patient' => ['Patient', 'c.patient_name', 'text'],
+    'doctor' => ['Doctor', 'c.doctor_name', 'text'],
+    'test' => ['Test', 't.test_name', 'text'],
+    'status' => ['Status', 'CAST(lr.status AS CHAR)', 'text'],
+], 'lr.lab_request_id', "lr.priority = 'Urgent' DESC, lr.requested_at DESC", 'Urgent first');
+$list = rows("SELECT lr.*, t.test_name, c.patient_name, c.patient_code, c.doctor_name $base ORDER BY $orderBy LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+render_header('Laboratory', '', ['sub' => 'Urgent requests appear first by default.']);
 ?>
 <?= filter_panel(['status' => $status === 'open' ? 'Open' : $status, 'q' => get('q') !== '' ? '“' . get('q') . '”' : '']) ?>
 <form method="get" class="toolbar" role="search" aria-label="Filter laboratory requests">
   <div class="filters">
     <label>Status<select name="status"><option value="all"<?= selected($status, '') ?>>All statuses</option><option value="open"<?= selected($status, 'open') ?>>Open (requested or in progress)</option><?= enum_options(LAB_STATUS, $status) ?></select></label>
-    <label>Patient or test<input type="search" name="q" value="<?= e(get('q')) ?>"></label><button class="btn" type="submit">Apply</button>
+    <label>Patient or test<input type="search" name="q" value="<?= e(get('q')) ?>"></label><?= $sortControl ?>
+    <button class="btn" type="submit">Apply</button>
   </div>
 </form>
 </details>
 <?= filter_chips(['status' => $status === 'open' ? 'Open' : $status, 'q' => get('q') !== '' ? '“' . get('q') . '”' : ''], 'lab_requests.php') ?>
 <section class="panel">
-  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Requested</th><th scope="col">Patient</th><th scope="col">Test</th><th scope="col">Doctor</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col" class="text-right">Open</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Patient ID</th><th scope="col">Requested</th><th scope="col">Patient</th><th scope="col">Test</th><th scope="col">Doctor</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col" class="text-right">Open</th></tr></thead><tbody>
   <?php foreach ($list as $l): ?>
-    <tr><td data-label="Requested" class="nowrap"><?= e(fmt_date($l['requested_at'], 'M d, g:i A')) ?></td><td data-label="Patient"><?= e($l['patient_name']) ?><span class="sub"><?= e($l['patient_code']) ?></span></td>
+    <tr><td data-label="Patient ID"><?= e($l['patient_code']) ?></td><td data-label="Requested" class="nowrap"><?= e(fmt_date($l['requested_at'], 'M d, g:i A')) ?></td><td data-label="Patient"><?= e($l['patient_name']) ?></td>
       <td data-label="Test"><?= e($l['test_name']) ?></td><td data-label="Doctor"><?= e($l['doctor_name']) ?></td><td data-label="Priority"><?= badge($l['priority']) ?></td><td data-label="Status"><?= badge($l['status']) ?></td>
       <td class="actions-cell"><a class="btn btn-sm<?= can('lab.result') && in_array($l['status'], ['Requested', 'In Progress'], true) ? ' btn-primary' : '' ?>" href="<?= e(url('lab_requests.php?action=view&id=' . $l['lab_request_id'])) ?>"><?= can('lab.result') && in_array($l['status'], ['Requested', 'In Progress'], true) ? 'Encode result' : 'Open' ?></a></td></tr>
-  <?php endforeach; if (!$list) echo empty_row(7, $status === 'open' ? 'No open laboratory requests.' : 'No laboratory requests match.', 'Requests appear here when a doctor orders a test.'); ?>
+  <?php endforeach; if (!$list) echo empty_row(8, $status === 'open' ? 'No open laboratory requests.' : 'No laboratory requests match.', 'Requests appear here when a doctor orders a test.'); ?>
   </tbody></table></div>
   <?= pager($pg) ?>
 </section>

@@ -105,6 +105,7 @@ switch ($resource) {
     case 'doctors':
         need('appointments.view', 'doctors.view', 'portal.self');
         if ($rid && $sub === 'slots') {
+            need('appointments.view', 'portal.self');
             $date = (string) ($_GET['date'] ?? '');
             if (!valid_ymd($date) || $date < date('Y-m-d')) {
                 json_out(['error' => 'date must be today or later (YYYY-MM-DD)'], 422);
@@ -182,7 +183,7 @@ switch ($resource) {
             if (!empty($_GET['patient_id'])) { $where[] = 'patient_id = ?'; $params[] = (int) $_GET['patient_id']; }
             if (!empty($_GET['q'])) { $where[] = '(patient_name LIKE ? OR patient_code LIKE ?)'; $params[] = '%' . $_GET['q'] . '%'; $params[] = '%' . $_GET['q'] . '%'; }
             $total = (int) val('SELECT COUNT(*) FROM v_appointment_details WHERE ' . implode(' AND ', $where), $params);
-            $list = rows('SELECT * FROM v_appointment_details WHERE ' . implode(' AND ', $where) . ' ORDER BY appointment_date, appointment_time LIMIT 200', $params);
+            $list = rows('SELECT * FROM v_appointment_details WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . appointment_sort()[0] . ' LIMIT 200', $params);
             json_out(['data' => $list, 'total' => $total, 'truncated' => $total > count($list)]);
         }
 

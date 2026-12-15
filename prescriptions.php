@@ -169,11 +169,20 @@ if ($action === 'view' && $id) {
     $acts = '<button class="btn js-print" type="button">' . icon('printer') . 'Print</button>';
     render_header('Prescription Rx-' . $id, '', ['head' => false]);
     ?>
-    <a class="back-link" href="<?= e(url(can('prescriptions.dispense') ? 'dashboard.php' : 'prescriptions.php')) ?>"><?= icon('back') ?><?= can('prescriptions.dispense') ? 'Dispensing queue' : 'Prescriptions' ?></a>
+    <link rel="stylesheet" media="print" href="<?= e(asset('assets/css/prescription-print.css')) ?>">
+    <header class="print-only rx-heading">
+      <img src="<?= e(asset('assets/img/kalinga.png')) ?>" alt="Kalinga Community Health Management System">
+      <div><strong>Prescription</strong><span>Rx-<?= (int) $id ?> &nbsp; / &nbsp; <?= e($rx['status']) ?></span></div>
+    </header>
+    <div class="print-only rx-author">
+      <div>Prescribed by<strong><?= e($rx['doctor_name']) ?></strong></div>
+      <div>Date issued<strong><?= e(fmt_date($rx['prescribed_at'], 'M j, Y g:i A')) ?></strong></div>
+    </div>
+    <a class="back-link no-print" href="<?= e(url(can('prescriptions.dispense') ? 'dashboard.php' : 'prescriptions.php')) ?>"><?= icon('back') ?><?= can('prescriptions.dispense') ? 'Dispensing queue' : 'Prescriptions' ?></a>
     <?= patient_band($pat, $acts, '<strong>Rx-' . $id . '</strong> ' . badge($rx['status']) . ' prescribed by ' . e($rx['doctor_name']) . ', ' . e(fmt_date($rx['prescribed_at'], 'M j, Y g:i A')), true, 'h1') ?>
     <div class="layout-main-side">
       <section class="panel printable" aria-labelledby="linesTitle">
-        <div class="card-head"><h2 id="linesTitle">Medicines</h2><?php if ($pending): ?><span class="meta">Stock checked <?= e(date('g:i A')) ?></span><?php endif; ?></div>
+        <div class="card-head"><h2 id="linesTitle">Medicines</h2><?php if ($pending): ?><span class="meta no-print">Stock checked <?= e(date('g:i A')) ?></span><?php endif; ?></div>
         <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Medicine</th><th scope="col">Dosage</th><th scope="col">Frequency</th><th scope="col" class="num">Days</th><th scope="col" class="num">Qty</th><?= $pending ? '<th scope="col" class="num no-print">In stock</th>' : '' ?></tr></thead><tbody>
         <?php foreach ($items as $it): $isShort = $it['stock_qty'] < $it['quantity']; ?>
           <tr><td data-label="Medicine"><strong><?= e($it['generic_name']) ?></strong> <?= e($it['brand_name'] ? '(' . $it['brand_name'] . ')' : '') ?><span class="sub"><?= e($it['strength'] . ' ' . $it['dosage_form']) ?></span></td>
@@ -202,6 +211,10 @@ if ($action === 'view' && $id) {
         <?php endif; ?>
       </div>
     </div>
+    <footer class="print-only rx-end">
+      <span>Confidential &middot; Patient copy</span>
+      <span>Rx-<?= (int) $id ?> &nbsp; / &nbsp; <?= e($pat['patient_code']) ?></span>
+    </footer>
     <?php render_footer();
     exit;
 }
@@ -214,28 +227,38 @@ if ($st !== '') { $where[] = 'rx.status = ?'; $params[] = $st; }
 if (get('q') !== '') { $where[] = '(c.patient_name LIKE ? OR c.patient_code LIKE ?)'; $params[] = '%' . get('q') . '%'; $params[] = '%' . get('q') . '%'; }
 $w = implode(' AND ', $where);
 $pg = paginate((int) val("SELECT COUNT(*) FROM prescriptions rx JOIN v_consultation_details c ON c.consultation_id = rx.consultation_id WHERE $w", $params));
+[$orderBy, $sortControl] = list_sort([
+    'date' => ['Date', 'rx.prescribed_at', 'date'],
+    'code' => ['Patient ID', 'c.patient_code', 'number'],
+    'rx' => ['Rx ID', 'rx.prescription_id', 'number'],
+    'patient' => ['Patient', 'c.patient_name', 'text'],
+    'doctor' => ['Doctor', 'c.doctor_name', 'text'],
+    'items' => ['Items', 'items', 'number'],
+    'status' => ['Status', 'CAST(rx.status AS CHAR)', 'text'],
+], 'rx.prescription_id', "rx.status = 'Pending' DESC, rx.prescribed_at DESC", 'Pending first');
 $list = rows("SELECT rx.*, c.patient_name, c.patient_code, c.doctor_name,
                      (SELECT COUNT(*) FROM prescription_items pi WHERE pi.prescription_id = rx.prescription_id) AS items
               FROM prescriptions rx JOIN v_consultation_details c ON c.consultation_id = rx.consultation_id
-              WHERE $w ORDER BY rx.status = 'Pending' DESC, rx.prescribed_at DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
-render_header('Prescriptions', '', ['sub' => 'Pending prescriptions are listed first.']);
+              WHERE $w ORDER BY $orderBy LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+render_header('Prescriptions', '', ['sub' => 'Pending prescriptions appear first by default.']);
 ?>
 <?= filter_panel(['status' => $st, 'q' => get('q') !== '' ? '“' . get('q') . '”' : '']) ?>
 <form method="get" class="toolbar" role="search" aria-label="Filter prescriptions">
   <div class="filters">
     <label>Status<select name="status"><?= enum_options(['Pending', 'Dispensed', 'Cancelled'], $st, 'All statuses') ?></select></label>
-    <label>Patient<input type="search" name="q" value="<?= e(get('q')) ?>" placeholder="Name or code"></label><button class="btn" type="submit">Apply</button>
+    <label>Patient<input type="search" name="q" value="<?= e(get('q')) ?>" placeholder="Patient name or ID"></label><?= $sortControl ?>
+    <button class="btn" type="submit">Apply</button>
   </div>
 </form>
 </details>
 <?= filter_chips(['status' => $st, 'q' => get('q') !== '' ? '“' . get('q') . '”' : ''], 'prescriptions.php') ?>
 <section class="panel">
-  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Rx</th><th scope="col">Date</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col" class="num">Items</th><th scope="col">Status</th><th scope="col" class="text-right">Open</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table table-stack"><thead><tr><th scope="col">Patient ID</th><th scope="col">Rx</th><th scope="col">Date</th><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col" class="num">Items</th><th scope="col">Status</th><th scope="col" class="text-right">Open</th></tr></thead><tbody>
   <?php foreach ($list as $r): ?>
-    <tr><td data-label="Rx">Rx-<?= (int) $r['prescription_id'] ?></td><td data-label="Date"><?= e(fmt_date($r['prescribed_at'], 'M d, Y g:i A')) ?></td><td data-label="Patient"><?= e($r['patient_name']) ?><span class="sub"><?= e($r['patient_code']) ?></span></td>
+    <tr><td data-label="Patient ID"><?= e($r['patient_code']) ?></td><td data-label="Rx">Rx-<?= (int) $r['prescription_id'] ?></td><td data-label="Date"><?= e(fmt_date($r['prescribed_at'], 'M d, Y g:i A')) ?></td><td data-label="Patient"><?= e($r['patient_name']) ?></td>
       <td data-label="Doctor"><?= e($r['doctor_name']) ?></td><td data-label="Items" class="num"><?= (int) $r['items'] ?></td><td data-label="Status"><?= badge($r['status']) ?></td>
       <td class="actions-cell"><a class="btn btn-sm<?= $r['status'] === 'Pending' && can('prescriptions.dispense') ? ' btn-primary' : '' ?>" href="<?= e(url('prescriptions.php?action=view&id=' . $r['prescription_id'])) ?>"><?= $r['status'] === 'Pending' && can('prescriptions.dispense') ? 'Review & dispense' : 'Open' ?></a></td></tr>
-  <?php endforeach; if (!$list) echo empty_row(7, 'No prescriptions match.', 'Clear a filter to see all prescriptions.'); ?>
+  <?php endforeach; if (!$list) echo empty_row(8, 'No prescriptions match.', 'Clear a filter to see all prescriptions.'); ?>
   </tbody></table></div>
   <?= pager($pg) ?>
 </section>

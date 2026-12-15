@@ -11,6 +11,9 @@ const DEPARTMENTS = ['Administration', 'Medical', 'Nursing', 'Front Office', 'Ph
 $action = get('action', 'list');
 $id = int_param('id');
 $errors = [];
+if ($id && val('SELECT 1 FROM users WHERE user_id=1 AND employee_id=?', [$id])) {
+    deny('This employee record is protected.');
+}
 
 if (is_post()) {
     verify_csrf();
@@ -79,25 +82,41 @@ if ($search !== '') {
     $where = '(e.first_name LIKE ? OR e.last_name LIKE ? OR e.position LIKE ? OR e.department LIKE ?)';
     $params = array_fill(0, 4, "%$search%");
 }
+// sort choices: only these fixed ORDER BY clauses reach SQL; anything else falls back to name A-Z
+$sorts = [
+    'name' => ['Name (A–Z)', 'e.last_name ASC, e.first_name ASC'],
+    'name_desc' => ['Name (Z–A)', 'e.last_name DESC, e.first_name DESC'],
+    'hired_new' => ['Newest hires first', 'e.hire_date DESC'],
+    'hired_old' => ['Oldest hires first', 'e.hire_date ASC'],
+    'position' => ['Position', 'e.position ASC, e.last_name ASC'],
+    'department' => ['Department', 'e.department ASC, e.last_name ASC'],
+    'status' => ['Status', 'e.status ASC, e.last_name ASC'],
+];
+$sort = get('sort', 'name');
+$sort = is_string($sort) && isset($sorts[$sort]) ? $sort : 'name';
 $pg = paginate((int) val("SELECT COUNT(*) FROM employees e WHERE $where", $params));
-$list = rows("SELECT e.*, u.username, u.is_active FROM employees e LEFT JOIN users u ON u.employee_id = e.employee_id
-              WHERE $where ORDER BY e.last_name LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
+$list = rows("SELECT e.*, (u.user_id=1) AS protected_login, IF(u.user_id=1,NULL,u.username) AS username, u.is_active FROM employees e LEFT JOIN users u ON u.employee_id = e.employee_id
+              WHERE $where ORDER BY {$sorts[$sort][1]}, e.employee_id LIMIT {$pg['limit']} OFFSET {$pg['offset']}", $params);
 render_header('Employees', '', ['sub' => 'Terminating an employee switches off their login at once.',
     'actions' => '<a class="btn btn-primary" href="' . e(url('employees.php?action=new')) . '">' . icon('plus') . 'Add employee</a>']);
 ?>
-<form method="get" class="toolbar" role="search" aria-label="Search employees">
-  <div class="filters"><label>Search<input type="search" name="q" value="<?= e($search) ?>" placeholder="Name, position or department"></label><button class="btn" type="submit">Search</button></div>
-</form>
-<?= filter_chips(['q' => $search !== '' ? '“' . $search . '”' : ''], 'employees.php') ?>
-<div class="panel">
-  <div class="table-wrap"><table class="table table-stack"><thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Hired</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
+<section class="panel list-panel" aria-label="Employees">
+  <form method="get" class="list-bar" role="search" aria-label="Search employees">
+    <label class="field-search"><span class="sr-only">Search employees</span><?= icon('search') ?><input type="search" name="q" value="<?= e($search) ?>" placeholder="Search by name, position or department"></label>
+    <label class="list-select"><span class="sr-only">Sort by</span><select name="sort">
+      <?php foreach ($sorts as $key => [$label]): ?><option value="<?= e($key) ?>"<?= selected($key, $sort) ?>>Sort: <?= e($label) ?></option><?php endforeach; ?>
+    </select></label>
+    <button class="btn" type="submit">Search</button>
+    <?php if ($search !== '' || $sort !== 'name'): ?><a class="list-clear" href="<?= e(url('employees.php')) ?>">Clear</a><?php endif; ?>
+  </form>
+  <div class="table-wrap"><table class="table table-stack"><thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Hired</th><th>Status</th><th>Login</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
   <?php foreach ($list as $r): ?>
-    <tr><td data-label="Name"><?= e($r['last_name'] . ', ' . $r['first_name']) ?></td><td data-label="Position"><?= e($r['position']) ?></td><td data-label="Department"><?= e($r['department']) ?></td>
+    <tr><td data-label="Name"><strong class="cell-strong"><?= e($r['last_name'] . ', ' . $r['first_name']) ?></strong></td><td data-label="Position"><?= e($r['position']) ?></td><td data-label="Department"><?= e($r['department']) ?></td>
       <td data-label="Hired"><?= e(fmt_date($r['hire_date'])) ?></td><td data-label="Status"><?= badge($r['status']) ?></td>
-      <td data-label="Login"><?= $r['username'] ? e($r['username']) . ' ' . badge($r['is_active'] ? 'Active' : 'Inactive') : '<span class="muted">none</span>' ?></td>
-      <td class="actions-cell text-right"><a class="btn btn-sm" href="<?= e(url('employees.php?action=edit&id=' . $r['employee_id'])) ?>">Edit</a></td></tr>
+      <td data-label="Login"><?= $r['protected_login'] ? '<span class="muted">Restricted</span>' : ($r['username'] ? e($r['username']) . ' ' . badge($r['is_active'] ? 'Active' : 'Inactive') : '<span class="muted">none</span>') ?></td>
+      <td class="actions-cell text-right"><?php if (!$r['protected_login']): ?><a class="btn btn-sm" href="<?= e(url('employees.php?action=edit&id=' . $r['employee_id'])) ?>">Edit</a><?php endif; ?></td></tr>
   <?php endforeach; if (!$list) echo empty_row(7, 'No employees match.', 'Clear the search to see everyone.'); ?>
   </tbody></table></div>
-  <?= pager($pg) ?>
-</div>
+  <div class="list-foot"><?= pager($pg) ?></div>
+</section>
 <?php render_footer();

@@ -316,7 +316,7 @@ function next_visit_action(array $a, array $user): ?array
         $open = $mine && $a['status'] !== 'Completed';     // the attending doctor goes straight to the form; everyone else to the record
         return [$open ? 'Continue consultation' : 'Open visit', 'consultations.php?action=' . ($open ? 'edit' : 'view') . '&id=' . $a['consultation_id'], $open];
     }
-    if (in_array($a['status'], ['Scheduled', 'Checked-In'], true) && $a['appointment_date'] <= date('Y-m-d')) {
+    if (can('consultations.view') && $a['status'] === 'Checked-In' && $a['appointment_date'] <= date('Y-m-d')) {
         if (can('consultations.manage') && $mine) {
             return ['Start consultation', 'consultations.php?action=new&appointment_id=' . $a['appointment_id'], true];
         }
