@@ -6,8 +6,8 @@ require __DIR__ . '/includes/bootstrap.php';
 $user = require_login();
 require_perm('audit.view');
 
-$security = ['LOGIN_FAILED', 'ACCOUNT_LOCKED', 'LOGIN_LOCKED', 'MFA_FAILED', 'ACCESS_DENIED', 'CSRF_BLOCKED', 'SESSION_HIJACK', 'UPLOAD_REJECTED', 'ACTIVATION_REFUSED', 'PASSWORD_CHANGE_FAILED'];
-$accountChanges = ['ACCOUNT_CREATED', 'ACCOUNT_ACTIVATED', 'ACCOUNT_DEACTIVATED', 'ACCOUNT_UNLOCKED', 'ROLE_CHANGE', 'PERMISSION_CHANGE', 'PRIVILEGE_CHANGED', 'PASSWORD_RESET', 'PASSWORD_CHANGED', 'MFA_ENABLED', 'MFA_DISABLED', 'MFA_RESET'];
+$security = AUDIT_SECURITY_EVENTS;
+$accountChanges = AUDIT_ACCOUNT_EVENTS;
 $eventViews = [
     'all' => ['All events', 'list', []],
     'security' => ['Security alerts', 'shield', $security],
@@ -16,18 +16,7 @@ $eventViews = [
 $view = get('view', 'all');
 $view = is_string($view) && isset($eventViews[$view]) ? $view : 'all';
 $viewActions = $eventViews[$view][2];
-$eventLabels = [
-    'LOGIN' => 'Signed in', 'LOGOUT' => 'Signed out', 'LOGIN_FAILED' => 'Failed sign-in',
-    'LOGIN_LOCKED' => 'Blocked sign-in', 'MFA_FAILED' => 'Failed two-factor check',
-    'MFA_ENABLED' => 'Two-factor enabled', 'MFA_DISABLED' => 'Two-factor disabled',
-    'MFA_RESET' => 'Two-factor reset', 'MFA_STEPUP' => 'Two-factor confirmation required',
-    'ROLE_CHANGE' => 'Role changed', 'PERMISSION_CHANGE' => 'Permissions changed',
-    'PRIVILEGE_CHANGED' => 'Access changed', 'SESSION_HIJACK' => 'Session ended for security',
-    'SESSION_TIMEOUT' => 'Session expired', 'CSRF_BLOCKED' => 'Invalid request blocked',
-    'CREATE' => 'Record created', 'UPDATE' => 'Record updated', 'SEARCH' => 'Search performed',
-    'VIEW' => 'Viewed page or record', 'EXPORT' => 'Exported data', 'DOWNLOAD' => 'Downloaded file',
-];
-$eventName = static fn($action) => $eventLabels[$action] ?? ucfirst(strtolower(str_replace('_', ' ', $action)));
+$eventName = static fn($action) => audit_event_name($action);
 $moduleName = static fn($module) => $module === 'auth' ? 'Sign-in and security' : ucfirst(str_replace('_', ' ', $module));
 $filterValue = static function (string $key): string {
     $value = get($key);

@@ -57,7 +57,7 @@ if ($forced):
     <?php if (!$forced): ?><a class="btn" href="<?= e(url('profile.php')) ?>">Cancel</a><?php endif; ?>
   </form>
 <?php if ($forced): ?>
-    <form method="post" action="<?= e(url('logout.php')) ?>"><?= csrf_field() ?><button class="btn btn-ghost btn-block" type="submit">Sign out instead</button></form>
+    <form method="post" action="<?= e(url('logout.php')) ?>" data-signout><?= csrf_field() ?><button class="btn btn-ghost btn-block" type="submit">Sign out instead</button></form>
 <?php auth_frame_close();
 else: ?>
 </div>

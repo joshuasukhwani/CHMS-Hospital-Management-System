@@ -7,7 +7,6 @@ $user = require_login();
 require_perm('employees.manage');
 
 const EMP_STATUS = ['Active', 'On Leave', 'Terminated'];
-const DEPARTMENTS = ['Administration', 'Medical', 'Nursing', 'Front Office', 'Pharmacy', 'Finance', 'Laboratory', 'IT'];
 $action = get('action', 'list');
 $id = int_param('id');
 $errors = [];

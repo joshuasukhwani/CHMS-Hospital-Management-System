@@ -1,11 +1,70 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
 $user = require_login();
+$nameErrors = [];
 
 if (is_post()) {
     verify_csrf();
     $action = post('action');
-    if ($action === 'primary_gmail' && uid() === 1) {
+    if ($action === 'display_name') {
+        // Only the main administrator (user 1) edits a name here; other staff names are managed in Employees.
+        if (uid() !== 1) {
+            deny('Only the main administrator can change this display name from My Account.');
+        }
+        $in = [];
+        foreach (['first_name', 'last_name', 'position', 'department', 'hire_date'] as $k) {
+            $x = post($k);
+            $in[$k] = is_string($x) ? preg_replace('/\s+/u', ' ', $x) : '';
+        }
+        $v = new Validator($in);
+        $nameRule = fn(string $label) => "$label may contain letters, spaces, hyphens, apostrophes and periods only.";
+        $v->required('first_name', 'First name')->max('first_name', 60)->regex('first_name', PERSON_NAME_PATTERN, $nameRule('First name'))
+          ->required('last_name', 'Last name')->max('last_name', 60)->regex('last_name', PERSON_NAME_PATTERN, $nameRule('Last name'));
+        if ($user['employee_id'] === null) {
+            // No staff record yet (setup creates the administrator without one): the employee row needs these real details.
+            $v->required('position')->max('position', 60)->required('department')->in('department', DEPARTMENTS)
+              ->required('hire_date', 'Hire date')->date('hire_date', true);
+        }
+        $nameErrors = $v->errors;
+        if (!password_verify((string) ($_POST['password'] ?? ''), $user['password_hash'])) {
+            $nameErrors['password'] = 'Current password is incorrect.';
+        }
+        if (!$nameErrors) {
+            try {
+                $changed = in_tx(function () use ($in, $user) {
+                    $eid = val('SELECT employee_id FROM users WHERE user_id = 1 FOR UPDATE');
+                    $new = $in['first_name'] . ' ' . $in['last_name'];
+                    if ($eid === null) {
+                        if ($user['employee_id'] !== null) {
+                            throw new WorkflowError('Your account changed while you were editing. Reload the page and try again.');
+                        }
+                        q("INSERT INTO employees (first_name, last_name, position, department, hire_date, status) VALUES (?, ?, ?, ?, ?, 'Active')",
+                          [$in['first_name'], $in['last_name'], $in['position'], $in['department'], $in['hire_date']]);
+                        $eid = (int) db()->lastInsertId();
+                        if (q('UPDATE users SET employee_id = ? WHERE user_id = 1 AND employee_id IS NULL', [$eid])->rowCount() !== 1) {
+                            throw new WorkflowError('Your account changed while you were editing. Reload the page and try again.');
+                        }
+                        audit_log_strict('PROFILE_UPDATED', 'employees', $eid, "Main administrator staff record created and linked; display name set to \"$new\"");
+                        return true;
+                    }
+                    $old = row('SELECT first_name, last_name FROM employees WHERE employee_id = ? FOR UPDATE', [$eid]);
+                    if ($old['first_name'] === $in['first_name'] && $old['last_name'] === $in['last_name']) {
+                        return false;
+                    }
+                    q('UPDATE employees SET first_name = ?, last_name = ? WHERE employee_id = ?', [$in['first_name'], $in['last_name'], $eid]);
+                    audit_log_strict('PROFILE_UPDATED', 'employees', $eid, "Main administrator display name changed from \"{$old['first_name']} {$old['last_name']}\" to \"$new\"");
+                    return true;
+                });
+                flash('success', $changed ? 'Display name updated.' : 'No change: that is already your display name.');
+            } catch (WorkflowError $ex) {
+                flash('error', $ex->getMessage());
+            } catch (Throwable $ex) {
+                // in_tx() has rolled everything back, including the staff record or link, if the audit record could not be written
+                app_log('error', 'Display name change rolled back: ' . $ex->getMessage());
+                flash('error', 'Your display name was not changed because the change could not be saved and recorded. Nothing was changed. Try again, or check System health.');
+            }
+        }
+    } elseif ($action === 'primary_gmail' && uid() === 1) {
         $enable = post('gmail_otp') === '1';
         $email = post('email');
         $sender = gmail_sender();
@@ -67,10 +126,12 @@ if (is_post()) {
             flash('error', 'Password is incorrect.');
         }
     }
-    redirect('profile.php');
+    if (!$nameErrors) {
+        redirect('profile.php');
+    }
 }
 
-$recent = rows("SELECT action, ip_address, created_at FROM audit_logs WHERE user_id = ? AND module = 'auth' ORDER BY log_id DESC LIMIT 8", [$user['user_id']]);
+$recent =rows("SELECT action, ip_address, created_at FROM audit_logs WHERE user_id = ? AND module = 'auth' ORDER BY log_id DESC LIMIT 8", [$user['user_id']]);
 $expires = strtotime($user['password_changed_at'] . ' +' . (int) config('password.expire_days') . ' days');
 render_header('My account', '', ['sub' => $user['role_name'] . ', signed in as ' . $user['username']]);
 ?>
@@ -86,6 +147,25 @@ render_header('My account', '', ['sub' => $user['role_name'] . ', signed in as '
       <dt>Password expires</dt><dd><?= e(date('M d, Y', $expires)) ?></dd>
     </dl>
     <a class="btn btn-primary" href="<?= e(url('change_password.php')) ?>">Change password</a>
+    <?php if (uid() === 1):
+        $unlinked = $user['employee_id'] === null;
+        $current = $unlinked ? ['first_name' => '', 'last_name' => ''] : row('SELECT first_name, last_name FROM employees WHERE employee_id = ?', [$user['employee_id']]); ?>
+      <details id="display-name"<?= $nameErrors ? ' open' : '' ?>><summary>Change display name</summary>
+        <form method="post" action="<?= e(url('profile.php#display-name')) ?>" class="js-validate" novalidate><?= csrf_field() ?><input type="hidden" name="action" value="display_name">
+          <p class="hint">Shown in the header and the account menu. Your username, password, role and sign-in methods stay the same.</p>
+          <label>First name *<input name="first_name" required maxlength="60" autocomplete="given-name" value="<?= e(old('first_name', $current['first_name'])) ?>"><?= field_error($nameErrors, 'first_name') ?></label>
+          <label>Last name *<input name="last_name" required maxlength="60" autocomplete="family-name" value="<?= e(old('last_name', $current['last_name'])) ?>"><?= field_error($nameErrors, 'last_name') ?></label>
+          <?php if ($unlinked): ?>
+            <p class="hint">Your account has no staff record yet. Saving creates one in Employees, so enter your actual position, department and hire date.</p>
+            <label>Position *<input name="position" required maxlength="60" value="<?= e(old('position')) ?>"><?= field_error($nameErrors, 'position') ?></label>
+            <label>Department *<select name="department" required><?= enum_options(DEPARTMENTS, old('department'), '— Select —') ?></select><?= field_error($nameErrors, 'department') ?></label>
+            <label>Hire date *<input type="date" name="hire_date" required max="<?= date('Y-m-d') ?>" value="<?= e(old('hire_date')) ?>"><?= field_error($nameErrors, 'hire_date') ?></label>
+          <?php endif; ?>
+          <label>Current password *<input type="password" name="password" required autocomplete="current-password"><?= field_error($nameErrors, 'password') ?></label>
+          <button class="btn btn-primary" type="submit">Save display name</button>
+        </form>
+      </details>
+    <?php endif; ?>
   </div>
 
   <div class="card">
